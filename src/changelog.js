@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.9",
+        date: "2026-12-06",
+        changes: [
+            'Upkeep, Lifestyle and Growth are now minimal white cards with one line per bucket: the balance, and how it is made up (brought forward, spent, distributed). Tap a bucket for the full breakdown, Add spend and Edit.',
+        ]
+    },
+    {
         version: "4.3.8",
         date: "2026-12-06",
         changes: [

@@ -247,118 +247,56 @@ function MoneyList({ title, rows, total, emptyText, showBar }) {
   )
 }
 
-// onSpend (tap the row) opens transaction entry for this category; onEdit
-// (the separate ✎ button) opens the target/%/opening-balance modal. They're
-// deliberately different hit-targets on the same row rather than one click
-// doing both, since "log a spend" and "change my target" are different jobs
-// a person reaches for at different times.
-function FlowRow({ name, sub, loanLent, loanBorrowed, expense, note, amount, preTag, preTagValue, tag, tagValue, tagColor, color, onSpend, onEdit }) {
+const TONE = { plus: '#16a34a', minus: '#ef4444' }
+
+// How a bucket's balance is made up, e.g. "964,000 + 200,000" or
+// "75,500 − 880,000 spent + 800,000".
+function bucketParts({ bf, spent, dist, distNote = '', extra = [] }) {
+  return [
+    { text: fmtTZS(bf) },
+    ...(spent > 0 ? [{ text: `− ${fmtTZS(spent)} spent`, tone: 'minus' }] : []),
+    ...(dist > 0 ? [{ text: `+ ${fmtTZS(dist)}${distNote}`, tone: 'plus' }] : []),
+    ...extra
+  ]
+}
+
+function BucketCard({ title, total, color, periodWord, onAdd, children }) {
   return (
-    <div
-      onClick={onSpend}
-      style={{
-        padding: '10px 12px', borderRadius: 16, background: `${color}0f`, border: `1px solid ${color}33`,
-        display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, cursor: onSpend ? 'pointer' : 'default'
-      }}
-    >
-      <div style={{
-        width: 36, height: 36, borderRadius: 18, background: color,
-        display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, color: '#fff', flexShrink: 0
-      }}>
-        {(name || '').slice(0, 1).toUpperCase()}
+    <div style={{ ...MONEY_CARD, padding: '4px 14px', marginTop: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '10px 0 6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ width: 8, height: 8, borderRadius: 4, background: color }} />
+          <span style={{ fontSize: 14, fontWeight: 700 }}>{title}</span>
+          {onAdd && (
+            <button type="button" onClick={onAdd} style={{ fontSize: 12, color: '#64748b', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>+ Add</button>
+          )}
+        </div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: TONE.plus }}>+{fmtTZS(total)} this {periodWord}</div>
       </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
-        {expense > 0 && <div style={{ fontSize: 11, color: '#ef4444', fontWeight: 400 }}>Exp: {fmtTZS(expense)}</div>}
-        <div style={{ fontSize: 11, color: '#94a3b8' }}>{sub}</div>
-        {loanLent > 0 && <div style={{ fontSize: 11, fontWeight: 600, color: '#047857' }}>Lent out: {fmtTZS(loanLent)}</div>}
-        {loanBorrowed > 0 && <div style={{ fontSize: 11, fontWeight: 600, color: '#b91c1c' }}>Owes: {fmtTZS(loanBorrowed)}</div>}
-      </div>
-      <div style={{ textAlign: 'right', flexShrink: 0 }}>
-        <div style={{ fontSize: 14, fontWeight: 700 }}>{fmtTZS(amount)}</div>
-        {note && <div style={{ fontSize: 11, fontWeight: 500, color: '#16a34a' }}>{note}</div>}
-        {preTag && <div style={{ fontSize: 11, fontWeight: 500, color: preTagValue < 0 ? '#ef4444' : '#16a34a' }}>{preTag}</div>}
-        {tag && <div style={{ fontSize: 11, fontWeight: 700, color: tagValue < 0 ? '#ef4444' : (tagColor || '#94a3b8') }}>{tag}</div>}
-      </div>
-      {onEdit && (
-        <button
-          type="button"
-          onClick={e => { e.stopPropagation(); onEdit() }}
-          style={{ fontSize: 13, color: '#94a3b8', marginLeft: 4, flexShrink: 0, background: 'none', border: 'none', padding: 4, cursor: 'pointer' }}
-          aria-label={`Edit ${name}`}
-        >✎</button>
-      )}
-      {onSpend && !onEdit && <div style={{ fontSize: 15, color: '#94a3b8', marginLeft: 4, flexShrink: 0 }}>›</div>}
+      {children}
     </div>
   )
 }
 
-// `info(name)` is optional — when given, each row shows spent-vs-budget under
-// the category name (used for Upkeep, where that's the number that matters
-// before you tap in; Income/Collections have no budget concept, so they skip it).
-function CategoryPickList({ names, onPick, onAddNew, info }) {
+function BucketRow({ name, color, tags = [], balance, parts, extra, onOpen }) {
   return (
-    <div style={{ maxHeight: 280, overflowY: 'auto' }}>
-      {names.length === 0 && (
-        <div style={{ fontSize: 12, color: '#94a3b8', padding: '8px 0' }}>No categories yet.</div>
-      )}
-      {names.map(name => {
-        const i = info?.(name)
-        return (
-          <button
-            key={name}
-            type="button"
-            onClick={() => onPick(name)}
-            style={{
-              display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between',
-              textAlign: 'left', padding: '10px 10px',
-              border: 'none', borderBottom: '1px solid #f1f5f9', background: 'none',
-              cursor: 'pointer'
-            }}
-          >
-            <span style={{ fontSize: 14, fontWeight: 600, color: '#1e293b' }}>{name}</span>
-            {i && (
-              <span style={{ textAlign: 'right', flexShrink: 0, marginLeft: 8 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: i.spent > i.budget ? '#ef4444' : '#1e293b' }}>{fmtTZS(i.spent)}</div>
-                <div style={{ fontSize: 10, color: '#94a3b8' }}>of {fmtTZS(i.budget)}</div>
-              </span>
-            )}
-          </button>
-        )
-      })}
-      {onAddNew && (
-        <button
-          type="button"
-          onClick={onAddNew}
-          style={{
-            display: 'block', width: '100%', textAlign: 'left', padding: '12px 10px',
-            border: 'none', background: 'none',
-            fontSize: 14, fontWeight: 700, color: '#6366f1', cursor: 'pointer'
-          }}
-        >
-          + Add category
-        </button>
-      )}
-    </div>
-  )
-}
-
-function SectionDivider({ title, total, color, onAdd, style }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '18px 4px 10px', ...style }}>
-      <div style={{ width: 8, height: 8, borderRadius: 4, background: color }} />
-      <div style={{ fontSize: 12, fontWeight: 800, color: '#1e293b', letterSpacing: 0.3 }}>{title}</div>
-      <div style={{ flex: 1, height: 1, background: `${color}33` }} />
-      {onAdd && (
-        <button
-          type="button"
-          onClick={onAdd}
-          style={{ fontSize: 11, fontWeight: 700, color, background: 'none', border: 'none', padding: '0 2px', cursor: 'pointer' }}
-        >
-          + Add
-        </button>
-      )}
-      <div style={{ fontSize: 12, fontWeight: 700, color }}>{fmtTZS(total)}</div>
+    <div onClick={onOpen} role="button" style={{ padding: '9px 0', borderTop: '1px solid #f1f5f9', cursor: 'pointer' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 13 }}>
+          <span style={{ width: 8, height: 8, borderRadius: 4, background: color, flexShrink: 0 }} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+          {tags.map(t => (
+            <span key={t} style={{ fontSize: 11, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8, whiteSpace: 'nowrap' }}>{t}</span>
+          ))}
+        </span>
+        <span style={{ fontSize: 14, fontWeight: 700, flexShrink: 0, color: balance == null ? '#94a3b8' : balance < 0 ? '#ef4444' : '#1e293b' }}>
+          {balance == null ? '—' : fmtTZS(balance)}
+        </span>
+      </div>
+      <div style={{ fontSize: 12, color: '#64748b', margin: '3px 0 0 16px' }}>
+        {parts.map((pt, i) => <span key={i} style={{ color: TONE[pt.tone] }}>{i > 0 ? ' ' : ''}{pt.text}</span>)}
+      </div>
+      {extra}
     </div>
   )
 }
@@ -602,6 +540,7 @@ export function FlowScreen() {
   // against total of the ticked accounts (where it is). Which account holds which
   // bucket is deliberately not tracked — only the two totals need to match.
   const [showAccountPicker, setShowAccountPicker] = useState(false)
+  const [bucketSel, setBucketSel] = useState(null) // { kind: 'upkeep'|'allocation'|'growth'|'unallocated', name }
   const moneyPosition = useMemo(() => {
     // Both sides are valued as of the end of the viewed period (or today, when
     // that's still in the future): buckets from the entries dated up to then,
@@ -688,7 +627,47 @@ export function FlowScreen() {
     () => [...envelopeSummary.growth].sort((a, b) => b.percent - a.percent),
     [envelopeSummary]
   )
-  // Upkeep's own displayed "Distribution" line stays budget-only (see FlowRow
+
+  // Everything the tap-for-details sheet shows, looked up live so it stays
+  // current after a spend or edit.
+  const bucketDetail = (() => {
+    if (!bucketSel) return null
+    const { kind, name } = bucketSel
+    if (kind === 'upkeep') {
+      const u = envelopeSummary.upkeep
+      return {
+        title: 'Upkeep', color: UPKEEP_COLOR, balance: u.balance, bf: u.broughtForward, spent: u.spentThisPeriod,
+        dist: u.distributedThisPeriod, funded: u.fundedByGrowthThisPeriod, fundedLabel: `From ${fundsUpkeepPoolName || 'Growth'}`,
+        onSpend: () => setShowUpkeepPicker(true)
+      }
+    }
+    if (kind === 'allocation') {
+      const b = envelopeSummary.lifestyle.find(x => x.name === name)
+      if (!b) return null
+      return {
+        title: b.name, color: LIFESTYLE_PALETTE[envelopeSummary.lifestyle.indexOf(b) % LIFESTYLE_PALETTE.length],
+        balance: b.balance, bf: b.broughtForward, spent: b.spentThisPeriod, dist: b.distributedThisPeriod, target: b.budget,
+        loans: bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns),
+        onSpend: () => openCategorySpend('allocation', b.name),
+        onEdit: () => openEdit('allocation', b.name, 'budget', b.budget), editLabel: 'Edit target'
+      }
+    }
+    if (kind === 'growth') {
+      const p = envelopeSummary.growth.find(x => x.name === name)
+      if (!p) return null
+      return {
+        title: p.name, tag: `${p.percent}% of surplus`, color: p.fundsUpkeep ? '#94a3b8' : GROWTH_PALETTE[growthSorted.indexOf(p) % GROWTH_PALETTE.length],
+        balance: p.fundsUpkeep ? null : p.balance, bf: p.broughtForward, spent: p.spentThisPeriod,
+        dist: p.fundsUpkeep ? p.redirectedToUpkeepThisPeriod : p.distributedThisPeriod, distLabel: p.fundsUpkeep ? 'Sent to Upkeep' : null,
+        loans: bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns),
+        onSpend: () => openCategorySpend('growth', p.name),
+        onEdit: () => openEdit('growth', p.name, 'percent', p.percent), editLabel: 'Edit % and balance'
+      }
+    }
+    const g = envelopeSummary.growthUnallocated
+    return { title: `Unallocated (${Math.round(g.percent)}%)`, color: '#94a3b8', balance: g.balance, bf: g.broughtForward, spent: 0, dist: g.distributedThisPeriod }
+  })()
+  // Upkeep's own displayed "Distribution" line stays budget-only (see the Upkeep bucket row
   // below), but the pie/headline total still needs to account for every
   // shilling actually distributed this period, including what a fundsUpkeep
   // pool redirected in.
@@ -813,80 +792,86 @@ export function FlowScreen() {
       )}
 
       <div style={{ padding: '0px 16px 40px' }}>
-        <SectionDivider title="UPKEEP" total={upkeepDistributedTotal} color={UPKEEP_COLOR} style={{ marginTop: 6 }} />
-        <FlowRow
-          name="Upkeep"
-          sub={`B/F: ${fmtTZS(envelopeSummary.upkeep.broughtForward)}`}
-          expense={envelopeSummary.upkeep.spentThisPeriod}
-          note={envelopeSummary.upkeep.fundedByGrowthThisPeriod > 0
-            ? `${fundsUpkeepPoolName || 'Growth'}: ${fmtTZS(envelopeSummary.upkeep.fundedByGrowthThisPeriod)}`
-            : null}
-          amount={envelopeSummary.upkeep.distributedThisPeriod}
-          preTag={`Before Dist: ${fmtTZS(envelopeSummary.upkeep.broughtForward - envelopeSummary.upkeep.spentThisPeriod)}`}
-          preTagValue={envelopeSummary.upkeep.broughtForward - envelopeSummary.upkeep.spentThisPeriod}
-          tag={`Balance: ${fmtTZS(envelopeSummary.upkeep.balance)}`}
-          tagValue={envelopeSummary.upkeep.balance}
-          color={UPKEEP_COLOR}
-          onSpend={() => setShowUpkeepPicker(true)}
-        />
+        <BucketCard title="Upkeep" total={upkeepDistributedTotal} color={UPKEEP_COLOR} periodWord={viewGranularity}>
+          <BucketRow
+            name="Upkeep"
+            color={UPKEEP_COLOR}
+            balance={envelopeSummary.upkeep.balance}
+            parts={bucketParts({
+              bf: envelopeSummary.upkeep.broughtForward,
+              spent: envelopeSummary.upkeep.spentThisPeriod,
+              dist: envelopeSummary.upkeep.distributedThisPeriod,
+              extra: envelopeSummary.upkeep.fundedByGrowthThisPeriod > 0
+                ? [{ text: `+ ${fmtTZS(envelopeSummary.upkeep.fundedByGrowthThisPeriod)} from ${fundsUpkeepPoolName || 'Growth'}`, tone: 'plus' }]
+                : []
+            })}
+            onOpen={() => setBucketSel({ kind: 'upkeep' })}
+          />
+        </BucketCard>
 
-        <SectionDivider title="LIFESTYLE" total={lifestyleDistributed} color={LIFESTYLE_PALETTE[0]} onAdd={() => addCategory('allocation')} />
-        {envelopeSummary.lifestyle.map((b, i) => (
-          <FlowRow
-            key={b.name}
-            name={b.name}
-            sub={`B/F: ${fmtTZS(b.broughtForward)}`}
-            loanLent={bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns).lent}
-            loanBorrowed={bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns).borrowed}
-            expense={b.spentThisPeriod}
-            amount={b.distributedThisPeriod}
-            preTag={`Before Dist: ${fmtTZS(b.broughtForward - b.spentThisPeriod)}`}
-            preTagValue={b.broughtForward - b.spentThisPeriod}
-            tag={`Balance: ${fmtTZS(b.balance)}`}
-            tagValue={b.balance}
-            color={LIFESTYLE_PALETTE[i % LIFESTYLE_PALETTE.length]}
-            onSpend={() => openCategorySpend('allocation', b.name)}
-            onEdit={() => openEdit('allocation', b.name, 'budget', b.budget)}
-          />
-        ))}
-        {envelopeSummary.lifestyle.length === 0 && (
-          <div style={{ padding: '4px 12px 12px', fontSize: 11, color: '#8b90b2' }}>No Lifestyle buckets yet.</div>
-        )}
+        <BucketCard title="Lifestyle" total={lifestyleDistributed} color={LIFESTYLE_PALETTE[0]} periodWord={viewGranularity} onAdd={() => addCategory('allocation')}>
+          {envelopeSummary.lifestyle.map((b, i) => {
+            const loans = bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns)
+            return (
+              <BucketRow
+                key={b.name}
+                name={b.name}
+                color={LIFESTYLE_PALETTE[i % LIFESTYLE_PALETTE.length]}
+                balance={b.balance}
+                parts={bucketParts({ bf: b.broughtForward, spent: b.spentThisPeriod, dist: b.distributedThisPeriod })}
+                extra={(loans.lent > 0 || loans.borrowed > 0) && (
+                  <div style={{ fontSize: 11, fontWeight: 600, margin: '2px 0 0 16px', color: loans.lent > 0 ? '#047857' : '#b91c1c' }}>
+                    {loans.lent > 0 ? `Lent out: ${fmtTZS(loans.lent)}` : ''}{loans.lent > 0 && loans.borrowed > 0 ? ' · ' : ''}{loans.borrowed > 0 ? `Owes: ${fmtTZS(loans.borrowed)}` : ''}
+                  </div>
+                )}
+                onOpen={() => setBucketSel({ kind: 'allocation', name: b.name })}
+              />
+            )
+          })}
+          {envelopeSummary.lifestyle.length === 0 && (
+            <div style={{ padding: '4px 0 10px', fontSize: 12, color: '#94a3b8' }}>No Lifestyle buckets yet.</div>
+          )}
+        </BucketCard>
 
-        <SectionDivider title="GROWTH" total={growthDistributed} color={GROWTH_PALETTE[0]} onAdd={() => addCategory('growth')} />
-        {growthSorted.map((p, i) => (
-          <FlowRow
-            key={p.name}
-            name={`${p.name} (${p.percent}%)`}
-            sub={`B/F: ${fmtTZS(p.broughtForward)}`}
-            loanLent={bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns).lent}
-            loanBorrowed={bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns).borrowed}
-            expense={p.spentThisPeriod}
-            amount={p.fundsUpkeep ? p.redirectedToUpkeepThisPeriod : p.distributedThisPeriod}
-            preTag={`Before Dist: ${fmtTZS(p.broughtForward - p.spentThisPeriod)}`}
-            preTagValue={p.broughtForward - p.spentThisPeriod}
-            tag={p.fundsUpkeep ? '→ Funds Upkeep' : `Balance: ${fmtTZS(p.balance)}`}
-            tagValue={p.fundsUpkeep ? undefined : p.balance}
-            color={p.fundsUpkeep ? '#94a3b8' : GROWTH_PALETTE[i % GROWTH_PALETTE.length]}
-            onSpend={() => openCategorySpend('growth', p.name)}
-            onEdit={() => openEdit('growth', p.name, 'percent', p.percent)}
-          />
-        ))}
-        {envelopeSummary.growth.length === 0 && (
-          <div style={{ padding: '4px 12px 12px', fontSize: 11, color: '#8b90b2' }}>No Growth pools yet.</div>
-        )}
-        {Math.round(envelopeSummary.growthUnallocated.percent) > 0 && (
-          <FlowRow
-            name={`Unallocated (${Math.round(envelopeSummary.growthUnallocated.percent)}%)`}
-            sub={`B/F: ${fmtTZS(envelopeSummary.growthUnallocated.broughtForward)}`}
-            amount={envelopeSummary.growthUnallocated.distributedThisPeriod}
-            preTag={`Before Dist: ${fmtTZS(envelopeSummary.growthUnallocated.broughtForward)}`}
-            preTagValue={envelopeSummary.growthUnallocated.broughtForward}
-            tag={`Balance: ${fmtTZS(envelopeSummary.growthUnallocated.balance)}`}
-            tagValue={envelopeSummary.growthUnallocated.balance}
-            color="#94a3b8"
-          />
-        )}
+        <BucketCard title="Growth" total={growthDistributed} color={GROWTH_PALETTE[0]} periodWord={viewGranularity} onAdd={() => addCategory('growth')}>
+          {growthSorted.map((p, i) => {
+            const loans = bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns)
+            return (
+              <BucketRow
+                key={p.name}
+                name={p.name}
+                tags={[`${p.percent}%`, ...(p.fundsUpkeep ? ['funds Upkeep'] : [])]}
+                color={p.fundsUpkeep ? '#94a3b8' : GROWTH_PALETTE[i % GROWTH_PALETTE.length]}
+                balance={p.fundsUpkeep ? null : p.balance}
+                parts={bucketParts({
+                  bf: p.broughtForward,
+                  spent: p.spentThisPeriod,
+                  dist: p.fundsUpkeep ? p.redirectedToUpkeepThisPeriod : p.distributedThisPeriod,
+                  distNote: p.fundsUpkeep ? ' to Upkeep' : ''
+                })}
+                extra={(loans.lent > 0 || loans.borrowed > 0) && (
+                  <div style={{ fontSize: 11, fontWeight: 600, margin: '2px 0 0 16px', color: loans.lent > 0 ? '#047857' : '#b91c1c' }}>
+                    {loans.lent > 0 ? `Lent out: ${fmtTZS(loans.lent)}` : ''}{loans.lent > 0 && loans.borrowed > 0 ? ' · ' : ''}{loans.borrowed > 0 ? `Owes: ${fmtTZS(loans.borrowed)}` : ''}
+                  </div>
+                )}
+                onOpen={() => setBucketSel({ kind: 'growth', name: p.name })}
+              />
+            )
+          })}
+          {envelopeSummary.growth.length === 0 && (
+            <div style={{ padding: '4px 0 10px', fontSize: 12, color: '#94a3b8' }}>No Growth pools yet.</div>
+          )}
+          {Math.round(envelopeSummary.growthUnallocated.percent) > 0 && (
+            <BucketRow
+              name="Unallocated"
+              tags={[`${Math.round(envelopeSummary.growthUnallocated.percent)}%`]}
+              color="#94a3b8"
+              balance={envelopeSummary.growthUnallocated.balance}
+              parts={bucketParts({ bf: envelopeSummary.growthUnallocated.broughtForward, spent: 0, dist: envelopeSummary.growthUnallocated.distributedThisPeriod })}
+              onOpen={() => setBucketSel({ kind: 'unallocated' })}
+            />
+          )}
+        </BucketCard>
 
         {openLoans.length > 0 && (
           <div style={{ padding: '24px 16px 0' }}>
@@ -1006,6 +991,48 @@ export function FlowScreen() {
               <button className="btn" onClick={() => setShowGoalEdit(false)}>Cancel</button>
               <button className="btn primary" onClick={saveGoalEdit}>Save</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {bucketDetail && (
+        <div className="modalBackdrop" onClick={() => setBucketSel(null)}>
+          <div className="modalCard" onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700 }}>
+                <span style={{ width: 8, height: 8, borderRadius: 4, background: bucketDetail.color }} />
+                {bucketDetail.title}
+                {bucketDetail.tag && <span style={{ fontSize: 11, fontWeight: 400, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8 }}>{bucketDetail.tag}</span>}
+              </span>
+              <button type="button" onClick={() => setBucketSel(null)} style={{ background: 'none', border: 'none', fontSize: 16, cursor: 'pointer' }}>✕</button>
+            </div>
+            <div style={{ textAlign: 'center', margin: '14px 0 6px' }}>
+              <div style={{ fontSize: 12, color: '#64748b' }}>Balance</div>
+              <div style={{ fontSize: 28, fontWeight: 800, color: bucketDetail.balance == null ? '#94a3b8' : bucketDetail.balance < 0 ? '#ef4444' : '#1e293b' }}>
+                {bucketDetail.balance == null ? '—' : fmtTZS(bucketDetail.balance)}
+              </div>
+            </div>
+            {[
+              ['Brought forward', fmtTZS(bucketDetail.bf)],
+              ['Spent this ' + viewGranularity, bucketDetail.spent > 0 ? `-${fmtTZS(bucketDetail.spent)}` : fmtTZS(0), bucketDetail.spent > 0 ? TONE.minus : undefined],
+              ['Before distribution', fmtTZS(bucketDetail.bf - bucketDetail.spent), bucketDetail.bf - bucketDetail.spent < 0 ? TONE.minus : undefined],
+              [bucketDetail.distLabel || 'Distributed this ' + viewGranularity, `+${fmtTZS(bucketDetail.dist)}`, TONE.plus],
+              ...(bucketDetail.funded > 0 ? [[bucketDetail.fundedLabel, `+${fmtTZS(bucketDetail.funded)}`, TONE.plus]] : []),
+              ...(bucketDetail.target != null ? [['Monthly target', fmtTZS(bucketDetail.target)]] : []),
+              ...(bucketDetail.loans?.lent > 0 ? [['Lent out', fmtTZS(bucketDetail.loans.lent), '#047857']] : []),
+              ...(bucketDetail.loans?.borrowed > 0 ? [['Owes', fmtTZS(bucketDetail.loans.borrowed), '#b91c1c']] : [])
+            ].map(([label, value, color]) => (
+              <div key={label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+                <span style={{ color: '#64748b' }}>{label}</span>
+                <span style={{ fontWeight: 600, color }}>{value}</span>
+              </div>
+            ))}
+            {(bucketDetail.onSpend || bucketDetail.onEdit) && (
+              <div className="modalActions">
+                {bucketDetail.onSpend && <button className="btn" onClick={() => { const go = bucketDetail.onSpend; setBucketSel(null); go() }}>Add spend</button>}
+                {bucketDetail.onEdit && <button className="btn" onClick={() => { const go = bucketDetail.onEdit; setBucketSel(null); go() }}>{bucketDetail.editLabel}</button>}
+              </div>
+            )}
           </div>
         </div>
       )}

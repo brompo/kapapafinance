@@ -249,58 +249,71 @@ function MoneyList({ title, rows, total, emptyText, showBar }) {
 
 const TONE = { plus: '#16a34a', minus: '#ef4444' }
 
-// What moved in a bucket this period, as short labelled items. Brought forward
-// isn't repeated here (it's in the tap-for-details sheet).
-function bucketParts({ spent, dist, distNote = ' added', extra = [] }) {
-  return [
-    ...(dist > 0 ? [{ text: `+${fmtTZS(dist)}${distNote}`, tone: 'plus' }] : []),
-    ...extra,
-    ...(spent > 0 ? [{ text: `−${fmtTZS(spent)} spent`, tone: 'minus' }] : [])
-  ]
-}
-
-function BucketCard({ title, total, color, periodWord, onAdd, children }) {
+// Net change in a bucket over the period (money in minus money out), in brackets.
+function ChangeNote({ value, style }) {
+  if (Math.round(value) === 0) return null
   return (
-    <div style={{ ...MONEY_CARD, padding: '6px 14px 4px', marginTop: 12 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0 2px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ width: 9, height: 9, borderRadius: 5, background: color }} />
-          <span style={{ fontSize: 15, fontWeight: 700 }}>{title}</span>
-          {onAdd && (
-            <button type="button" onClick={onAdd} style={{ fontSize: 12, color: '#64748b', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>+ Add</button>
-          )}
-        </div>
-        <div style={{ fontSize: 12, fontWeight: 700, color: TONE.plus, background: '#dcfce7', padding: '2px 9px', borderRadius: 8 }} title={`Distributed this ${periodWord}`}>+{fmtTZS(total)} added</div>
-      </div>
-      <div style={{ textAlign: 'right', fontSize: 11, color: '#94a3b8', paddingBottom: 4 }}>Balance</div>
-      {children}
-    </div>
+    <em style={{ fontStyle: 'normal', fontSize: 12, fontWeight: 400, marginLeft: 5, color: value > 0 ? TONE.plus : TONE.minus, ...style }}>
+      ({value > 0 ? '+' : '−'}{fmtTZS(Math.abs(value))})
+    </em>
   )
 }
 
-function BucketRow({ name, nameMuted, color, tags = [], balance, rightText, parts, extra, onOpen }) {
+// What every shilling in the family buckets is for: one split bar, then Upkeep,
+// Lifestyle and Growth as groups. Each row is a bucket's balance with its net
+// change for the viewed period in brackets; tap a row for the full breakdown.
+function WhatItsFor({ groups, total, bar, buffers, periodWord, onOpen, onAdd }) {
+  const positive = bar.filter(r => r.amount > 0)
   return (
-    <div onClick={onOpen} role="button" style={{ padding: '11px 0', borderTop: '1px solid #f1f5f9', cursor: 'pointer' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 14, color: nameMuted ? '#64748b' : undefined }}>
-          <span style={{ width: 9, height: 9, borderRadius: 5, background: color, flexShrink: 0 }} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
-          {tags.map(t => (
-            <span key={t} style={{ fontSize: 11, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8, whiteSpace: 'nowrap' }}>{t}</span>
-          ))}
-        </span>
-        {rightText ? (
-          <span style={{ fontSize: 11, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8, flexShrink: 0 }}>{rightText}</span>
-        ) : (
-          <span style={{ fontSize: 16, fontWeight: 700, flexShrink: 0, color: balance < 0 ? '#ef4444' : '#1e293b' }}>{fmtTZS(balance)}</span>
-        )}
+    <div style={MONEY_CARD}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>What it's for</div>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>{fmtTZS(total)}</div>
       </div>
-      {parts.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontSize: 12, margin: '5px 0 0 17px' }}>
-          {parts.map((pt, i) => <span key={i} style={{ color: TONE[pt.tone] || '#64748b' }}>{pt.text}</span>)}
+      {positive.length > 0 && (
+        <div style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', margin: '10px 0 2px' }}>
+          {positive.map(r => <span key={r.key} style={{ flex: `${r.amount} 1 0`, background: r.color }} />)}
         </div>
       )}
-      {extra}
+      {groups.map((g, gi) => (
+        <div key={g.key}>
+          <div style={{
+            display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '12px 0 4px',
+            borderTop: gi > 0 ? '1px solid #f1f5f9' : 'none', marginTop: gi > 0 ? 6 : 0
+          }}>
+            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748b' }}>
+              {g.title}
+              {g.add && (
+                <button type="button" onClick={() => onAdd(g.add)} style={{ fontSize: 12, fontWeight: 400, letterSpacing: 0, textTransform: 'none', color: '#64748b', background: 'none', border: 'none', padding: 0, marginLeft: 8, cursor: 'pointer' }}>+ Add</button>
+              )}
+            </span>
+            <span style={{ fontSize: 12 }}><ChangeNote value={g.change} style={{ marginLeft: 0 }} /></span>
+          </div>
+          {g.rows.map((r, i) => (
+            <div key={r.key} onClick={() => onOpen(r.sel)} role="button" style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, padding: '9px 0',
+              borderTop: i > 0 ? '1px solid #f1f5f9' : 'none', fontSize: 14, cursor: 'pointer'
+            }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <span style={{ width: 9, height: 9, borderRadius: 5, background: r.color, flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span>
+                {(r.tags || []).map(t => (
+                  <span key={t} style={{ fontSize: 11, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8 }}>{t}</span>
+                ))}
+              </span>
+              <span style={{ fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap', color: r.amount < 0 ? TONE.minus : undefined }}>
+                {fmtTZS(r.amount)}<ChangeNote value={r.change} />
+              </span>
+            </div>
+          ))}
+          {g.rows.length === 0 && <div style={{ fontSize: 12, color: '#94a3b8', padding: '2px 0 6px' }}>None yet.</div>}
+        </div>
+      ))}
+      {buffers.map(p => (
+        <div key={p.name} style={{ fontSize: 11, color: '#94a3b8', padding: '8px 0 4px', borderTop: '1px solid #f1f5f9', marginTop: 6 }}>
+          {p.name} ({p.percent}%) funds Upkeep: +{fmtTZS(p.redirectedToUpkeepThisPeriod)} this {periodWord}
+        </div>
+      ))}
     </div>
   )
 }
@@ -554,17 +567,43 @@ export function FlowScreen() {
       : new Date(Number(statPeriod.slice(0, 4)), Number(statPeriod.slice(5, 7)), 0).toLocaleDateString('en-CA')
     const today = todayISO()
     const asOf = periodEnd < today ? periodEnd : today
-    const asOfToday = computeEnvelopeSummary(
+    // Balances run to the end of the viewed period; the net change is for the period itself.
+    const summary = computeEnvelopeSummary(
       { txns: (txns || []).filter(t => (t.date || '') <= asOf), categories, categoryMeta },
-      asOf.slice(0, 7)
+      statPeriod
     )
     // A fundsUpkeep pool has no row of its own: its reserve is inside Upkeep's Balance.
-    const purposes = [
-      { key: 'upkeep', name: 'Upkeep', amount: asOfToday.upkeep.balance, color: UPKEEP_COLOR },
-      ...asOfToday.lifestyle.map((b, i) => ({ key: `allocation::${b.name}`, name: b.name, amount: b.balance, color: LIFESTYLE_PALETTE[i % LIFESTYLE_PALETTE.length] })),
-      ...asOfToday.growth.filter(p => !p.fundsUpkeep).map((p, i) => ({ key: `growth::${p.name}`, name: p.name, amount: p.balance, color: GROWTH_PALETTE[i % GROWTH_PALETTE.length] })),
-      { key: 'unallocated', name: 'Unallocated', amount: asOfToday.growthUnallocated.balance, color: '#94a3b8' }
-    ].filter(r => Math.round(r.amount) !== 0)
+    const upkeep = summary.upkeep
+    const growthRows = [...summary.growth].filter(p => !p.fundsUpkeep).sort((a, b) => b.percent - a.percent)
+      .map((p, i) => ({
+        key: `growth::${p.name}`, sel: { kind: 'growth', name: p.name }, name: p.name, tags: [`${p.percent}%`],
+        amount: p.balance, change: p.distributedThisPeriod - p.spentThisPeriod, color: GROWTH_PALETTE[i % GROWTH_PALETTE.length]
+      }))
+    if (Math.round(summary.growthUnallocated.balance) !== 0 || Math.round(summary.growthUnallocated.distributedThisPeriod) !== 0) {
+      growthRows.push({
+        key: 'unallocated', sel: { kind: 'unallocated' }, name: 'Unallocated', tags: [`${Math.round(summary.growthUnallocated.percent)}%`],
+        amount: summary.growthUnallocated.balance, change: summary.growthUnallocated.distributedThisPeriod, color: '#94a3b8'
+      })
+    }
+    const bucketGroups = [
+      {
+        key: 'upkeep', title: 'Upkeep',
+        rows: [{
+          key: 'upkeep', sel: { kind: 'upkeep' }, name: 'Upkeep', amount: upkeep.balance, color: UPKEEP_COLOR,
+          change: upkeep.distributedThisPeriod + upkeep.fundedByGrowthThisPeriod - upkeep.spentThisPeriod
+        }]
+      },
+      {
+        key: 'allocation', title: 'Lifestyle', add: 'allocation',
+        rows: summary.lifestyle.map((b, i) => ({
+          key: `allocation::${b.name}`, sel: { kind: 'allocation', name: b.name }, name: b.name, amount: b.balance,
+          change: b.distributedThisPeriod - b.spentThisPeriod, color: LIFESTYLE_PALETTE[i % LIFESTYLE_PALETTE.length]
+        }))
+      },
+      { key: 'growth', title: 'Growth', add: 'growth', rows: growthRows }
+    ].map(g => ({ ...g, change: g.rows.reduce((t, r) => t + r.change, 0) }))
+    const purposes = bucketGroups.flatMap(g => g.rows)
+    const buffers = summary.growth.filter(p => p.fundsUpkeep)
 
     const eligible = accounts
       .filter(a => !a.archived)
@@ -582,7 +621,7 @@ export function FlowScreen() {
 
     const purposeTotal = purposes.reduce((s, r) => s + r.amount, 0)
     const placeTotal = places.reduce((s, r) => s + r.amount, 0)
-    return { asOf, purposes, places, eligible, selected, purposeTotal, placeTotal, difference: Math.round(placeTotal - purposeTotal) }
+    return { asOf, summary, bucketGroups, buffers, purposes, places, eligible, selected, purposeTotal, placeTotal, difference: Math.round(placeTotal - purposeTotal) }
   }, [categories, categoryMeta, accounts, accountTxns, groups, txns, settings.familyAccountIds, statPeriod])
 
   const toggleFamilyAccount = (id) => {
@@ -626,11 +665,6 @@ export function FlowScreen() {
   const growthDistributed = envelopeSummary.growth.reduce((s, p) => s + p.distributedThisPeriod, 0)
     + envelopeSummary.growthUnallocated.distributedThisPeriod
   const fundsUpkeepPoolName = envelopeSummary.growth.find(p => p.fundsUpkeep)?.name
-  // Higher-percent pools carry more priority, so they surface first.
-  const growthSorted = useMemo(
-    () => [...envelopeSummary.growth].sort((a, b) => b.percent - a.percent),
-    [envelopeSummary]
-  )
 
   // Everything the tap-for-details sheet shows, looked up live so it stays
   // current after a spend or edit.
@@ -638,7 +672,7 @@ export function FlowScreen() {
     if (!bucketSel) return null
     const { kind, name } = bucketSel
     if (kind === 'upkeep') {
-      const u = envelopeSummary.upkeep
+      const u = moneyPosition.summary.upkeep
       return {
         title: 'Upkeep', color: UPKEEP_COLOR, balance: u.balance, bf: u.broughtForward, spent: u.spentThisPeriod,
         dist: u.distributedThisPeriod, funded: u.fundedByGrowthThisPeriod, fundedLabel: `From ${fundsUpkeepPoolName || 'Growth'}`,
@@ -646,10 +680,10 @@ export function FlowScreen() {
       }
     }
     if (kind === 'allocation') {
-      const b = envelopeSummary.lifestyle.find(x => x.name === name)
+      const b = moneyPosition.summary.lifestyle.find(x => x.name === name)
       if (!b) return null
       return {
-        title: b.name, color: LIFESTYLE_PALETTE[envelopeSummary.lifestyle.indexOf(b) % LIFESTYLE_PALETTE.length],
+        title: b.name, color: moneyPosition.purposes.find(r => r.key === `allocation::${b.name}`)?.color || LIFESTYLE_PALETTE[0],
         balance: b.balance, bf: b.broughtForward, spent: b.spentThisPeriod, dist: b.distributedThisPeriod, target: b.budget,
         loans: bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns),
         onSpend: () => openCategorySpend('allocation', b.name),
@@ -657,10 +691,10 @@ export function FlowScreen() {
       }
     }
     if (kind === 'growth') {
-      const p = envelopeSummary.growth.find(x => x.name === name)
+      const p = moneyPosition.summary.growth.find(x => x.name === name)
       if (!p) return null
       return {
-        title: p.name, tag: `${p.percent}% of surplus`, color: p.fundsUpkeep ? '#94a3b8' : GROWTH_PALETTE[growthSorted.indexOf(p) % GROWTH_PALETTE.length],
+        title: p.name, tag: `${p.percent}% of surplus`, color: moneyPosition.purposes.find(r => r.key === `growth::${p.name}`)?.color || '#94a3b8',
         balance: p.fundsUpkeep ? null : p.balance, bf: p.broughtForward, spent: p.spentThisPeriod,
         dist: p.fundsUpkeep ? p.redirectedToUpkeepThisPeriod : p.distributedThisPeriod, distLabel: p.fundsUpkeep ? 'Sent to Upkeep' : null,
         loans: bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns),
@@ -668,7 +702,7 @@ export function FlowScreen() {
         onEdit: () => openEdit('growth', p.name, 'percent', p.percent), editLabel: 'Edit % and balance'
       }
     }
-    const g = envelopeSummary.growthUnallocated
+    const g = moneyPosition.summary.growthUnallocated
     return { title: `Unallocated (${Math.round(g.percent)}%)`, color: '#94a3b8', balance: g.balance, bf: g.broughtForward, spent: 0, dist: g.distributedThisPeriod }
   })()
   // Upkeep's own displayed "Distribution" line stays budget-only (see the Upkeep bucket row
@@ -796,111 +830,7 @@ export function FlowScreen() {
       )}
 
       <div style={{ padding: '0px 16px 40px' }}>
-        <BucketCard title="Upkeep" total={upkeepDistributedTotal} color={UPKEEP_COLOR} periodWord={viewGranularity}>
-          <BucketRow
-            name={`Started at ${fmtTZS(envelopeSummary.upkeep.broughtForward)}`}
-            nameMuted
-            color={UPKEEP_COLOR}
-            balance={envelopeSummary.upkeep.balance}
-            parts={bucketParts({
-              spent: envelopeSummary.upkeep.spentThisPeriod,
-              dist: envelopeSummary.upkeep.distributedThisPeriod,
-              extra: envelopeSummary.upkeep.fundedByGrowthThisPeriod > 0
-                ? [{ text: `+${fmtTZS(envelopeSummary.upkeep.fundedByGrowthThisPeriod)} from ${fundsUpkeepPoolName || 'Growth'}`, tone: 'plus' }]
-                : []
-            })}
-            onOpen={() => setBucketSel({ kind: 'upkeep' })}
-          />
-        </BucketCard>
-
-        <BucketCard title="Lifestyle" total={lifestyleDistributed} color={LIFESTYLE_PALETTE[0]} periodWord={viewGranularity} onAdd={() => addCategory('allocation')}>
-          {envelopeSummary.lifestyle.map((b, i) => {
-            const loans = bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns)
-            return (
-              <BucketRow
-                key={b.name}
-                name={b.name}
-                color={LIFESTYLE_PALETTE[i % LIFESTYLE_PALETTE.length]}
-                balance={b.balance}
-                parts={bucketParts({ spent: b.spentThisPeriod, dist: b.distributedThisPeriod })}
-                extra={(loans.lent > 0 || loans.borrowed > 0) && (
-                  <div style={{ fontSize: 11, fontWeight: 600, margin: '3px 0 0 17px', color: loans.lent > 0 ? '#047857' : '#b91c1c' }}>
-                    {loans.lent > 0 ? `Lent out: ${fmtTZS(loans.lent)}` : ''}{loans.lent > 0 && loans.borrowed > 0 ? ' · ' : ''}{loans.borrowed > 0 ? `Owes: ${fmtTZS(loans.borrowed)}` : ''}
-                  </div>
-                )}
-                onOpen={() => setBucketSel({ kind: 'allocation', name: b.name })}
-              />
-            )
-          })}
-          {envelopeSummary.lifestyle.length === 0 && (
-            <div style={{ padding: '4px 0 10px', fontSize: 12, color: '#94a3b8' }}>No Lifestyle buckets yet.</div>
-          )}
-        </BucketCard>
-
-        <BucketCard title="Growth" total={growthDistributed} color={GROWTH_PALETTE[0]} periodWord={viewGranularity} onAdd={() => addCategory('growth')}>
-          {growthSorted.map((p, i) => {
-            const loans = bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns)
-            return (
-              <BucketRow
-                key={p.name}
-                name={p.name}
-                tags={[`${p.percent}%`]}
-                nameMuted={p.fundsUpkeep}
-                rightText={p.fundsUpkeep ? 'funds Upkeep' : undefined}
-                color={p.fundsUpkeep ? '#94a3b8' : GROWTH_PALETTE[i % GROWTH_PALETTE.length]}
-                balance={p.fundsUpkeep ? null : p.balance}
-                parts={bucketParts({
-                  spent: p.spentThisPeriod,
-                  dist: p.fundsUpkeep ? p.redirectedToUpkeepThisPeriod : p.distributedThisPeriod,
-                  distNote: p.fundsUpkeep ? ' sent to Upkeep' : ' added'
-                })}
-                extra={(loans.lent > 0 || loans.borrowed > 0) && (
-                  <div style={{ fontSize: 11, fontWeight: 600, margin: '3px 0 0 17px', color: loans.lent > 0 ? '#047857' : '#b91c1c' }}>
-                    {loans.lent > 0 ? `Lent out: ${fmtTZS(loans.lent)}` : ''}{loans.lent > 0 && loans.borrowed > 0 ? ' · ' : ''}{loans.borrowed > 0 ? `Owes: ${fmtTZS(loans.borrowed)}` : ''}
-                  </div>
-                )}
-                onOpen={() => setBucketSel({ kind: 'growth', name: p.name })}
-              />
-            )
-          })}
-          {envelopeSummary.growth.length === 0 && (
-            <div style={{ padding: '4px 0 10px', fontSize: 12, color: '#94a3b8' }}>No Growth pools yet.</div>
-          )}
-          {Math.round(envelopeSummary.growthUnallocated.percent) > 0 && (
-            <BucketRow
-              name="Unallocated"
-              tags={[`${Math.round(envelopeSummary.growthUnallocated.percent)}%`]}
-              color="#94a3b8"
-              balance={envelopeSummary.growthUnallocated.balance}
-              parts={bucketParts({ spent: 0, dist: envelopeSummary.growthUnallocated.distributedThisPeriod })}
-              onOpen={() => setBucketSel({ kind: 'unallocated' })}
-            />
-          )}
-        </BucketCard>
-
-        {openLoans.length > 0 && (
-          <div style={{ padding: '24px 0 0' }}>
-            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.6, color: '#64748b', marginBottom: 8 }}>LOANS BETWEEN BUCKETS</div>
-            {openLoans.map(loan => (
-              <div key={loan.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', marginBottom: 6, borderRadius: 14, background: '#eef2ff', border: '0.5px dashed #c7d2fe' }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 700 }}>{loan.toName} owes {loan.fromName}</div>
-                  <div style={{ fontSize: 11, color: '#64748b' }}>
-                    {fmtTZS(loanOutstanding(loan))} outstanding{Number(loan.repaid) > 0 ? ` of ${fmtTZS(loan.amount)}` : ''}
-                    {loan.dueDate ? ` · due ${loan.dueDate}` : ''}
-                  </div>
-                </div>
-                <button className="miniBtn" type="button" onClick={() => { setRepayLoan(loan); setRepayAmount(String(loanOutstanding(loan))); setRepayDate(todayISO()) }}>Repay</button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 16px 0' }}>
-          <button className="miniBtn" type="button" onClick={openTransfer}>⇄ Transfer Between Buckets</button>
-        </div>
-
-        <div style={{ padding: '24px 0 0' }}>
+        <div style={{ padding: '16px 0 0' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ fontSize: 16, fontWeight: 700 }}>Your money</div>
             <button className="miniBtn" type="button" onClick={() => setShowAccountPicker(true)}>⚙ Accounts</button>
@@ -930,9 +860,31 @@ export function FlowScreen() {
             </div>
           )}
 
-          <MoneyList title="What it's for" rows={moneyPosition.purposes} total={moneyPosition.purposeTotal} emptyText="No bucket has a balance yet." showBar />
+          <WhatItsFor groups={moneyPosition.bucketGroups} total={moneyPosition.purposeTotal} bar={moneyPosition.purposes} buffers={moneyPosition.buffers} periodWord={viewGranularity} onOpen={setBucketSel} onAdd={addCategory} />
           {moneyPosition.places.length > 0 && <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} />}
         </div>
+        {openLoans.length > 0 && (
+          <div style={{ padding: '24px 0 0' }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.6, color: '#64748b', marginBottom: 8 }}>LOANS BETWEEN BUCKETS</div>
+            {openLoans.map(loan => (
+              <div key={loan.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', marginBottom: 6, borderRadius: 14, background: '#eef2ff', border: '0.5px dashed #c7d2fe' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>{loan.toName} owes {loan.fromName}</div>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>
+                    {fmtTZS(loanOutstanding(loan))} outstanding{Number(loan.repaid) > 0 ? ` of ${fmtTZS(loan.amount)}` : ''}
+                    {loan.dueDate ? ` · due ${loan.dueDate}` : ''}
+                  </div>
+                </div>
+                <button className="miniBtn" type="button" onClick={() => { setRepayLoan(loan); setRepayAmount(String(loanOutstanding(loan))); setRepayDate(todayISO()) }}>Repay</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 16px 0' }}>
+          <button className="miniBtn" type="button" onClick={openTransfer}>⇄ Transfer Between Buckets</button>
+        </div>
+
       </div>
 
       {editTarget && (

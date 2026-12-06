@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.10",
+        date: "2026-12-06",
+        changes: [
+            'The Upkeep, Lifestyle and Growth cards are merged into "What it\'s for" under Your money: one split bar, each bucket\'s balance, and its net change for the month in brackets (money in minus money out). Tap a bucket for the full breakdown, Add spend and Edit.',
+        ]
+    },
+    {
         version: "4.3.9",
         date: "2026-12-06",
         changes: [

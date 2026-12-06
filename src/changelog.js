@@ -3,7 +3,7 @@ export const CHANGELOG = [
         version: "4.3.12",
         date: "2026-12-06",
         changes: [
-            'The Family page now has Distribution and Status tabs. Distribution shows how the period\'s income was shared: the pie, then the amount each Upkeep, Lifestyle and Growth bucket received, with Upkeep checked against your goal and any income sent straight to a bucket.',
+            'The Family page now has Distribution and Status tabs. Distribution shows how the period\'s income was shared: the pie, then the amount each Upkeep, Lifestyle and Growth bucket received, with Upkeep checked against your goal and any income sent straight to a bucket. You can also move money between accounts from the Your money section, and Transfer Between Buckets now sits right under the buckets.',
         ]
     },
     {

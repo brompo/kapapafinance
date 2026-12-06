@@ -441,7 +441,7 @@ export function FlowScreen() {
   const {
     formatMonthLabel, settings, updateSettings,
     txns, categories, categoryMeta, book, persistBook, show, setSelectedCategory,
-    accounts, accountTxns, groups, clients, updateTxn, delTxn
+    accounts, accountTxns, groups, clients, updateTxn, delTxn, transferAccount
   } = useAppContext()
 
   // Budget/percent aren't transactions — they're just category settings — so
@@ -465,6 +465,12 @@ export function FlowScreen() {
   // Upkeep has no openingBalance term (its balance is cascade + funded-by-growth minus
   // spend only), so it can't participate as a transfer endpoint.
   const [showTransferModal, setShowTransferModal] = useState(false)
+  const [showAcctTransfer, setShowAcctTransfer] = useState(false)
+  const [acctFrom, setAcctFrom] = useState('')
+  const [acctTo, setAcctTo] = useState('')
+  const [acctAmount, setAcctAmount] = useState('')
+  const [acctDate, setAcctDate] = useState(todayISO())
+  const [acctNote, setAcctNote] = useState('')
   const [transferFrom, setTransferFrom] = useState('')
   const [transferTo, setTransferTo] = useState('')
   const [transferAmount, setTransferAmount] = useState('')
@@ -738,6 +744,24 @@ export function FlowScreen() {
     const placeTotal = places.reduce((s, r) => s + r.amount, 0)
     return { asOf, summary, bucketGroups, buffers, purposes, places, eligible, selected, purposeTotal, placeTotal, difference: Math.round(placeTotal - purposeTotal) }
   }, [categories, categoryMeta, accounts, accountTxns, groups, txns, settings.familyAccountIds, statPeriod])
+
+  const openAcctTransfer = () => {
+    const list = moneyPosition.eligible
+    setAcctFrom(list[0]?.id || '')
+    setAcctTo(list[1]?.id || '')
+    setAcctAmount('')
+    setAcctNote('')
+    setAcctDate(todayISO())
+    setShowAcctTransfer(true)
+  }
+  const acctFromAccount = moneyPosition.eligible.find(a => a.id === acctFrom)
+  const acctAmountNum = Number(String(acctAmount).replace(/,/g, '')) || 0
+  const saveAcctTransfer = async () => {
+    if (!acctFrom || !acctTo || acctFrom === acctTo) { show('Choose two different accounts.'); return }
+    if (acctAmountNum <= 0) { show('Enter an amount.'); return }
+    await transferAccount({ fromId: acctFrom, toId: acctTo, amount: acctAmountNum, note: acctNote.trim() || 'Transfer', date: acctDate })
+    setShowAcctTransfer(false)
+  }
 
   const toggleFamilyAccount = (id) => {
     const next = new Set(moneyPosition.selected)
@@ -1023,6 +1047,9 @@ export function FlowScreen() {
         <div style={{ marginTop: -6 }}>
           <WhatItsFor groups={moneyPosition.bucketGroups} total={moneyPosition.purposeTotal} bar={moneyPosition.purposes} buffers={moneyPosition.buffers} periodWord={viewGranularity} onOpen={setBucketSel} onAdd={addCategory} />
         </div>
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '14px 0 0' }}>
+          <button className="miniBtn" type="button" onClick={openTransfer}>⇄ Transfer Between Buckets</button>
+        </div>
 
         <div style={{ padding: '24px 0 0' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1055,6 +1082,11 @@ export function FlowScreen() {
           )}
 
           {moneyPosition.places.length > 0 && <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} />}
+          {moneyPosition.eligible.length >= 2 && (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '14px 0 0' }}>
+              <button className="miniBtn" type="button" onClick={openAcctTransfer}>⇄ Transfer Between Accounts</button>
+            </div>
+          )}
         </div>
         {openLoans.length > 0 && (
           <div style={{ padding: '24px 0 0' }}>
@@ -1073,10 +1105,6 @@ export function FlowScreen() {
             ))}
           </div>
         )}
-
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 16px 0' }}>
-          <button className="miniBtn" type="button" onClick={openTransfer}>⇄ Transfer Between Buckets</button>
-        </div>
 
       </div>
       )}
@@ -1259,6 +1287,50 @@ export function FlowScreen() {
             ))}
             <div className="modalActions">
               <button className="btn primary" onClick={() => setShowAccountPicker(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAcctTransfer && (
+        <div className="modalBackdrop" onClick={() => setShowAcctTransfer(false)}>
+          <div className="modalCard" onClick={e => e.stopPropagation()}>
+            <div className="modalTitle">Transfer Between Accounts</div>
+            <div className="field">
+              <label>From</label>
+              <select value={acctFrom} onChange={e => setAcctFrom(e.target.value)}>
+                {moneyPosition.eligible.map(a => <option key={`af-${a.id}`} value={a.id}>{a.name} — Balance: {fmtTZS(a.amount)}</option>)}
+              </select>
+            </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>To</label>
+              <select value={acctTo} onChange={e => setAcctTo(e.target.value)}>
+                {moneyPosition.eligible.map(a => <option key={`at-${a.id}`} value={a.id}>{a.name} — Balance: {fmtTZS(a.amount)}</option>)}
+              </select>
+            </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Amount (TZS)</label>
+              <input inputMode="decimal" value={formatCommas(acctAmount)} onChange={e => setAcctAmount(e.target.value.replace(/,/g, ''))} placeholder="e.g. 100,000" autoFocus />
+              {acctFromAccount && acctAmountNum > acctFromAccount.amount && (
+                <div style={{ fontSize: 11, marginTop: 6, fontWeight: 700, color: '#ef4444' }}>
+                  {acctFromAccount.name} only has {fmtTZS(acctFromAccount.amount)} — this will push it negative.
+                </div>
+              )}
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
+                Moves money between accounts only. Your income and buckets don't change.
+              </div>
+            </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Date</label>
+              <input type="date" value={acctDate} onChange={e => setAcctDate(e.target.value)} />
+            </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Note (optional)</label>
+              <input value={acctNote} onChange={e => setAcctNote(e.target.value)} placeholder="Transfer" />
+            </div>
+            <div className="modalActions">
+              <button className="btn" type="button" onClick={() => setShowAcctTransfer(false)}>Cancel</button>
+              <button className="btn primary" type="button" onClick={saveAcctTransfer}>Move</button>
             </div>
           </div>
         </div>

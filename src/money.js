@@ -228,8 +228,10 @@ export function computeAccruedForAccount(account, accountTxns, balanceType = 'cu
  * Computes an account's balance from its transactions, mirroring the ledger
  * logic used across Accounts/AccountDetail so both stay in sync.
  */
-export function computeAccountBalance(account, accountTxns, groups, balanceType = 'current', ignoreLedgerFilter = false) {
-  const today = new Date().toISOString().slice(0, 10);
+// `asOf` (YYYY-MM-DD) values a 'current' balance as of that date instead of today, by
+// undoing every entry dated after it.
+export function computeAccountBalance(account, accountTxns, groups, balanceType = 'current', ignoreLedgerFilter = false, asOf = null) {
+  const today = asOf || new Date().toISOString().slice(0, 10);
   const subs = Array.isArray(account.subAccounts) ? account.subAccounts : [];
 
   const getBaseBalance = (acc) => {

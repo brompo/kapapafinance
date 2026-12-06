@@ -603,12 +603,17 @@ export function FlowScreen() {
   // bucket is deliberately not tracked — only the two totals need to match.
   const [showAccountPicker, setShowAccountPicker] = useState(false)
   const moneyPosition = useMemo(() => {
-    // Always as of today, whatever period is being viewed: account balances
-    // exclude future-dated entries, so the bucket side must too.
+    // Both sides are valued as of the end of the viewed period (or today, when
+    // that's still in the future): buckets from the entries dated up to then,
+    // accounts by undoing the entries dated after it.
+    const periodEnd = statPeriod.length === 4
+      ? `${statPeriod}-12-31`
+      : new Date(Number(statPeriod.slice(0, 4)), Number(statPeriod.slice(5, 7)), 0).toLocaleDateString('en-CA')
     const today = todayISO()
+    const asOf = periodEnd < today ? periodEnd : today
     const asOfToday = computeEnvelopeSummary(
-      { txns: (txns || []).filter(t => (t.date || '') <= today), categories, categoryMeta },
-      today.slice(0, 7)
+      { txns: (txns || []).filter(t => (t.date || '') <= asOf), categories, categoryMeta },
+      asOf.slice(0, 7)
     )
     // A fundsUpkeep pool has no row of its own: its reserve is inside Upkeep's Balance.
     const purposes = [
@@ -621,7 +626,7 @@ export function FlowScreen() {
     const eligible = accounts
       .filter(a => !a.archived)
       .filter(a => (a.accountType || (groups || []).find(g => g.id === a.groupId)?.type) !== 'credit')
-      .map(a => ({ id: a.id, name: a.name, amount: computeAccountBalance(a, accountTxns || [], groups || []) }))
+      .map(a => ({ id: a.id, name: a.name, amount: computeAccountBalance(a, accountTxns || [], groups || [], 'current', false, asOf) }))
 
     // Until the user has ticked their own list, start from accounts that have
     // received income, plus any previously tagged as holding a bucket.
@@ -634,8 +639,8 @@ export function FlowScreen() {
 
     const purposeTotal = purposes.reduce((s, r) => s + r.amount, 0)
     const placeTotal = places.reduce((s, r) => s + r.amount, 0)
-    return { purposes, places, eligible, selected, purposeTotal, placeTotal, difference: Math.round(placeTotal - purposeTotal) }
-  }, [categories, categoryMeta, accounts, accountTxns, groups, txns, settings.familyAccountIds])
+    return { asOf, purposes, places, eligible, selected, purposeTotal, placeTotal, difference: Math.round(placeTotal - purposeTotal) }
+  }, [categories, categoryMeta, accounts, accountTxns, groups, txns, settings.familyAccountIds, statPeriod])
 
   const toggleFamilyAccount = (id) => {
     const next = new Set(moneyPosition.selected)
@@ -919,7 +924,7 @@ export function FlowScreen() {
             </div>
           ) : (
             <div style={{ ...MONEY_CARD, textAlign: 'center', padding: 16 }}>
-              <div style={{ fontSize: 12, color: '#64748b' }}>Family money in accounts today</div>
+              <div style={{ fontSize: 12, color: '#64748b' }}>Family money in accounts {moneyPosition.asOf === todayISO() ? 'today' : `at ${moneyPosition.asOf}`}</div>
               <div style={{ fontSize: 30, fontWeight: 800, color: '#1e293b', lineHeight: 1.2, margin: '2px 0 6px' }}>{fmtTZS(moneyPosition.placeTotal)}</div>
               <span style={{
                 display: 'inline-block', fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 8,

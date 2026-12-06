@@ -5,6 +5,7 @@ import { CATEGORY_SUBS } from '../constants'
 import { getGrowthPercentForMonth, withGrowthPercentForMonth, getBudgetForMonth, withBudgetForMonth } from '../utils/ledger'
 import { TransactionDetail } from '../components/TransactionDetail'
 import { getOpenLoans, loanOutstanding, shiftOpening } from '../utils/bucketLoans'
+import { computeEnvelopeSummary } from '../utils/envelopes'
 
 export function CategoryDetail({
   category,
@@ -331,8 +332,29 @@ export function CategoryDetail({
       transfers = txnTab === 'activity' ? transfers.filter(t => t.date <= today) : transfers.filter(t => t.date > today)
     }
 
-    return [...regular, ...gains, ...transfers].sort((a, b) => b._sortDate.localeCompare(a._sortDate)).slice(0, 50)
-  }, [txns, category.name, category.type, accounts, groups, accountTxns, txnTab, book])
+    // Each month's automatic share of income. It's worked out, not recorded, so it
+    // has no transaction of its own; listing it here is what shows how the balance built up.
+    let shared = []
+    if ((category.type === 'allocation' || category.type === 'growth') && txnTab === 'activity') {
+      const upToNow = txns.filter(t => (t.date || '') <= today)
+      const isIncome = (t) => t.type === 'collection' || (t.type === 'income' && !t.reimbursementOf)
+      const months = [...new Set(upToNow.filter(isIncome).map(t => (t.date || '').slice(0, 7)).filter(Boolean))]
+      shared = months.flatMap(m => {
+        const sm = computeEnvelopeSummary({ txns: upToNow, categories, categoryMeta }, m)
+        const row = category.type === 'allocation'
+          ? sm.lifestyle.find(b => b.name === category.name)
+          : sm.growth.find(p => p.name === category.name)
+        const amt = Math.round(row?.distributedThisPeriod || 0)
+        if (amt <= 0) return []
+        const monthEnd = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).toLocaleDateString('en-CA')
+        const date = monthEnd < today ? monthEnd : today
+        const monthName = new Date(`${m}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long' })
+        return [{ id: `shared-${m}`, date, amount: amt, category: category.name, type: category.type, note: `Shared from ${monthName} income`, _sortDate: date, _isShared: true }]
+      })
+    }
+
+    return [...regular, ...gains, ...transfers, ...shared].sort((a, b) => b._sortDate.localeCompare(a._sortDate)).slice(0, 50)
+  }, [txns, category.name, category.type, accounts, groups, accountTxns, txnTab, book, categories, categoryMeta])
 
   const groupedTxns = useMemo(() => {
     const map = new Map()
@@ -349,7 +371,7 @@ export function CategoryDetail({
       (l.fromType === category.type && l.fromName === category.name) || (l.toType === category.type && l.toName === category.name))
   }, [book, category.type, category.name])
 
-  const isInflowRow = (t) => t._isTransfer ? t._transferIn : (t.type === 'income' || t.type === 'collection')
+  const isInflowRow = (t) => t._isShared ? true : t._isTransfer ? t._transferIn : (t.type === 'income' || t.type === 'collection')
 
   // Reverses a transfer: undoes both buckets' openingBalance adjustments
   // (mirrors FlowScreen's saveTransfer, in the opposite direction) and drops
@@ -1030,30 +1052,30 @@ export function CategoryDetail({
                     </div>
                   </div>
                   {items.map(t => (
-                    <div key={t.id} className="catHistoryRow" onClick={() => { if (t._isTransfer) handleDeleteTransfer(t); else openTxnDetail(t) }} style={{
+                    <div key={t.id} className="catHistoryRow" onClick={() => { if (t._isShared) return; if (t._isTransfer) handleDeleteTransfer(t); else openTxnDetail(t) }} style={{
                       padding: '6px 10px',
                       borderRadius: 12,
-                      background: t._isTransfer ? '#eef2ff' : '#fff',
-                      border: t._isTransfer ? '0.5px dashed #c7d2fe' : '0.5px solid #eef2ff',
+                      background: t._isTransfer || t._isShared ? '#eef2ff' : '#fff',
+                      border: t._isTransfer || t._isShared ? '0.5px dashed #c7d2fe' : '0.5px solid #eef2ff',
                       display: 'flex',
                       alignItems: 'center',
                       gap: 10,
                       transition: 'all 0.2s ease',
                       position: 'relative',
-                      cursor: 'pointer'
+                      cursor: t._isShared ? 'default' : 'pointer'
                     }}>
                       <div style={{
                         width: 26, height: 26, borderRadius: 13, flexShrink: 0,
-                        background: t._isTransfer ? '#e0e7ff' : '#fff', border: t._isTransfer ? '1px solid #c7d2fe' : '1px solid #f1f5f9',
+                        background: t._isTransfer || t._isShared ? '#e0e7ff' : '#fff', border: t._isTransfer || t._isShared ? '1px solid #c7d2fe' : '1px solid #f1f5f9',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontWeight: 700, fontSize: t._isTransfer ? 13 : 11, color: t._isTransfer ? '#6366f1' : '#64748b'
+                        fontWeight: 700, fontSize: t._isTransfer || t._isShared ? 13 : 11, color: t._isTransfer || t._isShared ? '#6366f1' : '#64748b'
                       }}>
-                        {t._isTransfer ? '⇄' : category.name.slice(0, 1).toUpperCase()}
+                        {t._isShared ? '%' : t._isTransfer ? '⇄' : category.name.slice(0, 1).toUpperCase()}
                       </div>
                       <div className="catHistoryInfo">
-                        <div className="catHistoryTitleRow" style={{ fontSize: 13, fontWeight: 700, fontStyle: t._isTransfer ? 'italic' : 'normal' }}>{t.note || category.name}</div>
-                        <div className="catHistoryMeta" style={{ fontSize: 11, textTransform: t._isTransfer ? 'uppercase' : 'none', letterSpacing: t._isTransfer ? 0.4 : 0 }}>
-                          {t._isTransfer ? 'Bucket Transfer' : (t.accountId ? accounts.find(a => a.id === t.accountId)?.name : 'Unallocated')}
+                        <div className="catHistoryTitleRow" style={{ fontSize: 13, fontWeight: 700, fontStyle: t._isTransfer || t._isShared ? 'italic' : 'normal' }}>{t.note || category.name}</div>
+                        <div className="catHistoryMeta" style={{ fontSize: 11, textTransform: t._isTransfer || t._isShared ? 'uppercase' : 'none', letterSpacing: t._isTransfer || t._isShared ? 0.4 : 0 }}>
+                          {t._isShared ? 'Automatic share' : t._isTransfer ? 'Bucket Transfer' : (t.accountId ? accounts.find(a => a.id === t.accountId)?.name : 'Unallocated')}
                         </div>
                         {t.routeTo && (
                           <div style={{ display: 'inline-block', fontSize: 10, fontWeight: 700, marginTop: 4, padding: '2px 8px', borderRadius: 8, background: '#eef2ff', color: '#6366f1' }}>

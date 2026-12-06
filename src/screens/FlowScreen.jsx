@@ -218,20 +218,31 @@ function PieWithLabels({ segments, complete, progressPercent, size = 150 }) {
   )
 }
 
-function MoneyList({ title, rows, total, emptyText }) {
+const MONEY_CARD = { padding: '12px 14px', marginTop: 10, borderRadius: 14, background: '#fff', border: '1px solid #e2e8f0' }
+
+function MoneyList({ title, rows, total, emptyText, showBar }) {
+  const positive = rows.filter(r => r.amount > 0)
   return (
-    <div style={{ padding: '10px 12px', marginBottom: 8, borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <div style={{ fontSize: 13, fontWeight: 700 }}>{title}</div>
+    <div style={MONEY_CARD}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingBottom: 8 }}>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>{title}</div>
         <div style={{ fontSize: 14, fontWeight: 700 }}>{fmtTZS(total)}</div>
       </div>
+      {showBar && positive.length > 0 && (
+        <div style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', marginBottom: 8 }}>
+          {positive.map(r => <span key={r.key} style={{ flex: `${r.amount} 1 0`, background: r.color }} />)}
+        </div>
+      )}
       {rows.map(r => (
-        <div key={r.key || r.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#64748b', marginTop: 3 }}>
-          <span>{r.name}</span>
-          <span style={{ color: r.amount < 0 ? '#ef4444' : '#64748b' }}>{fmtTZS(r.amount)}</span>
+        <div key={r.key || r.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            {r.color && <span style={{ width: 8, height: 8, borderRadius: 4, background: r.color, flexShrink: 0 }} />}
+            {r.name}
+          </span>
+          <span style={{ fontWeight: 600, flexShrink: 0, color: r.amount < 0 ? '#ef4444' : '#1e293b' }}>{fmtTZS(r.amount)}</span>
         </div>
       ))}
-      {rows.length === 0 && emptyText && <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>{emptyText}</div>}
+      {rows.length === 0 && emptyText && <div style={{ fontSize: 12, color: '#94a3b8' }}>{emptyText}</div>}
     </div>
   )
 }
@@ -601,10 +612,10 @@ export function FlowScreen() {
     )
     // A fundsUpkeep pool has no row of its own: its reserve is inside Upkeep's Balance.
     const purposes = [
-      { key: 'upkeep', name: 'Upkeep', amount: asOfToday.upkeep.balance },
-      ...asOfToday.lifestyle.map(b => ({ key: `allocation::${b.name}`, name: b.name, amount: b.balance })),
-      ...asOfToday.growth.filter(p => !p.fundsUpkeep).map(p => ({ key: `growth::${p.name}`, name: p.name, amount: p.balance })),
-      { key: 'unallocated', name: 'Unallocated', amount: asOfToday.growthUnallocated.balance }
+      { key: 'upkeep', name: 'Upkeep', amount: asOfToday.upkeep.balance, color: UPKEEP_COLOR },
+      ...asOfToday.lifestyle.map((b, i) => ({ key: `allocation::${b.name}`, name: b.name, amount: b.balance, color: LIFESTYLE_PALETTE[i % LIFESTYLE_PALETTE.length] })),
+      ...asOfToday.growth.filter(p => !p.fundsUpkeep).map((p, i) => ({ key: `growth::${p.name}`, name: p.name, amount: p.balance, color: GROWTH_PALETTE[i % GROWTH_PALETTE.length] })),
+      { key: 'unallocated', name: 'Unallocated', amount: asOfToday.growthUnallocated.balance, color: '#94a3b8' }
     ].filter(r => Math.round(r.amount) !== 0)
 
     const eligible = accounts
@@ -895,22 +906,37 @@ export function FlowScreen() {
         </div>
 
         <div style={{ padding: '24px 16px 0' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.6, color: '#64748b' }}>WHERE THE MONEY SITS</div>
-            <button className="miniBtn" type="button" onClick={() => setShowAccountPicker(true)}>Choose accounts</button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ fontSize: 16, fontWeight: 700 }}>Your money</div>
+            <button className="miniBtn" type="button" onClick={() => setShowAccountPicker(true)}>⚙ Accounts</button>
           </div>
-          <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 8 }}>As of today</div>
-          <MoneyList title="What it's for" rows={moneyPosition.purposes} total={moneyPosition.purposeTotal} emptyText="No bucket has a balance yet." />
-          <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} emptyText="No accounts chosen yet." />
-          {(moneyPosition.purposes.length > 0 || moneyPosition.places.length > 0) && <div style={{
-            display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '10px 12px', borderRadius: 14,
-            background: moneyPosition.difference === 0 ? '#dcfce7' : '#fee2e2', color: moneyPosition.difference === 0 ? '#16a34a' : '#ef4444'
-          }}>
-            <div style={{ fontSize: 13, fontWeight: 700 }}>
-              {moneyPosition.difference === 0 ? 'Matched ✓' : moneyPosition.difference < 0 ? 'Accounts short by' : 'Accounts over by'}
+
+          {moneyPosition.places.length === 0 ? (
+            <div style={{ ...MONEY_CARD, textAlign: 'center', padding: '22px 16px' }}>
+              <div style={{ fontSize: 14, fontWeight: 700 }}>See where your money is</div>
+              <div style={{ fontSize: 12, color: '#64748b', margin: '4px 0 12px' }}>Choose the accounts that hold family money.</div>
+              <button className="miniBtn" type="button" onClick={() => setShowAccountPicker(true)}>Choose accounts</button>
             </div>
-            <div style={{ fontSize: 14, fontWeight: 800 }}>{fmtTZS(Math.abs(moneyPosition.difference))}</div>
-          </div>}
+          ) : (
+            <div style={{ ...MONEY_CARD, textAlign: 'center', padding: 16 }}>
+              <div style={{ fontSize: 12, color: '#64748b' }}>Family money in accounts today</div>
+              <div style={{ fontSize: 30, fontWeight: 800, color: '#1e293b', lineHeight: 1.2, margin: '2px 0 6px' }}>{fmtTZS(moneyPosition.placeTotal)}</div>
+              <span style={{
+                display: 'inline-block', fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 8,
+                background: moneyPosition.difference === 0 ? '#dcfce7' : '#fef3c7', color: moneyPosition.difference === 0 ? '#16a34a' : '#92400e'
+              }}>
+                {moneyPosition.difference === 0
+                  ? '✓ Buckets and accounts match'
+                  : `Accounts ${moneyPosition.difference < 0 ? 'short' : 'over'} by ${fmtTZS(Math.abs(moneyPosition.difference))}`}
+              </span>
+              {moneyPosition.difference !== 0 && (
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>Check the accounts you chose, entries with no account, and opening balances.</div>
+              )}
+            </div>
+          )}
+
+          <MoneyList title="What it's for" rows={moneyPosition.purposes} total={moneyPosition.purposeTotal} emptyText="No bucket has a balance yet." showBar />
+          {moneyPosition.places.length > 0 && <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} />}
         </div>
       </div>
 

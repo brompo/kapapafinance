@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.8",
+        date: "2026-12-06",
+        changes: [
+            '"Where the money sits" is redesigned as "Your money": total family money in your chosen accounts, whether it matches your bucket balances, a bar showing the split, and clearer lists with a first-time setup prompt.',
+        ]
+    },
+    {
         version: "4.3.7",
         date: "2026-12-06",
         changes: [

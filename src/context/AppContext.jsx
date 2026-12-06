@@ -844,6 +844,30 @@ export function AppProvider({ children }) {
     show('Loan issued.')
   }
 
+  // Saves a bucket's changes and, in the same write, adds or removes the opening
+  // balance on the account that holds it. moves: [{ accountId, amount (signed), moved? }].
+  async function saveBucketOpening({ bookUpdate, moves, bucketName, date }) {
+    let nextAccounts = allAccounts
+    const entries = []
+    for (const m of moves) {
+      const amt = Math.abs(Number(m.amount || 0))
+      if (!amt) continue
+      const inflow = m.amount > 0
+      entries.push({
+        id: `txn-${uid()}`,
+        accountId: m.accountId,
+        subAccountId: null,
+        amount: amt,
+        direction: inflow ? 'in' : 'out',
+        note: m.moved ? `Opening balance moved · ${bucketName}` : `Opening balance · ${bucketName}`,
+        date: date || todayISO(),
+        kind: 'txn'
+      })
+      nextAccounts = applyAccountDelta(nextAccounts, m.accountId, null, inflow ? amt : -amt)
+    }
+    persistBookAndAccounts({ nextBook: bookUpdate, nextAccounts, nextAccountTxns: [...entries, ...allAccountTxns] })
+  }
+
   async function transferAccount(params) {
     const { fromId, toId, amount, note, fromSubAccountId, toSubAccountId, date, patchTxn, bucketRestore } = params
     const amt = Number(amount || 0)
@@ -1163,6 +1187,7 @@ export function AppProvider({ children }) {
     addAccountTxn,
     issueLoan,
     transferAccount,
+    saveBucketOpening,
     payCreditBack,
     updateAccountTxn,
     deleteAccountTxn,

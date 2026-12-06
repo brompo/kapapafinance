@@ -327,7 +327,8 @@ label {
    ========================= */
 .accountsScreen {
   background: #f5f6fb;
-  padding: 15px;
+  /* Extra room at the bottom so the last rows scroll clear of the fixed tab bar and the + button */
+  padding: 15px 15px calc(120px + env(safe-area-inset-bottom));
   color: #1f2332;
 }
 

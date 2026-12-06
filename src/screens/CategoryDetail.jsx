@@ -6,6 +6,7 @@ import { getGrowthPercentForMonth, withGrowthPercentForMonth, getBudgetForMonth,
 import { TransactionDetail } from '../components/TransactionDetail'
 import { getOpenLoans, loanOutstanding, shiftOpening } from '../utils/bucketLoans'
 import { computeEnvelopeSummary } from '../utils/envelopes'
+import { planOpeningHeldIn, describeOpeningHeldIn } from '../utils/openingHeldIn'
 
 export function CategoryDetail({
   category,
@@ -24,7 +25,7 @@ export function CategoryDetail({
   const {
     accounts, txns, tab, groups, categories, accountTxns, book,
     addQuickTxn, updateTxn, delTxn, addReimbursement,
-    show, persistBook, categoryMeta, settings, clients, formatMonthLabel
+    show, persistBook, categoryMeta, settings, clients, formatMonthLabel, saveBucketOpening
   } = useAppContext()
 
   const [amount, setAmount] = useState('')
@@ -233,6 +234,8 @@ export function CategoryDetail({
   ))
   const [editPercent, setEditPercent] = useState(String(getGrowthPercentForMonth(meta, editMonthKey) || 0))
   const [editOpeningBalance, setEditOpeningBalance] = useState(String(meta?.openingBalance || 0))
+  const [editHeldIn, setEditHeldIn] = useState(meta?.openingAccountId || '')
+  const [editHeldInDate, setEditHeldInDate] = useState(todayISO())
   // Growth percentages should sum to 100% — this is what the other pools
   // already claim as of the viewed month, so Save can warn/block before this
   // one pushes the total over.
@@ -588,6 +591,20 @@ export function CategoryDetail({
                   <div style={{ fontSize: 12, color: '#64748b', marginBottom: 6 }}>Opening Balance (TZS)</div>
                   <input className="input" inputMode="decimal" value={editOpeningBalance} onChange={e => setEditOpeningBalance(e.target.value)} placeholder="e.g. 0" />
                   <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>One-time top-up added straight into Balance, for money this bucket already held before you started tracking it here — no need to backfill old transactions.</div>
+                  <div style={{ fontSize: 12, color: '#64748b', margin: '12px 0 6px' }}>Held in (optional)</div>
+                  <select className="input" value={editHeldIn} onChange={e => setEditHeldIn(e.target.value)}>
+                    <option value="">Not tracked</option>
+                    {accounts.filter(a => !a.archived && (a.accountType || groups.find(g => g.id === a.groupId)?.type) !== 'credit').map(a => <option key={`hi-${a.id}`} value={a.id}>{a.name}</option>)}
+                  </select>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
+                    {describeOpeningHeldIn({ meta, openingBalance: Number(String(editOpeningBalance).replace(/,/g, '')) || 0, accountId: editHeldIn, accounts, fmt: fmtTZS })}
+                  </div>
+                  {editHeldIn && (
+                    <>
+                      <div style={{ fontSize: 12, color: '#64748b', margin: '12px 0 6px' }}>Date added to the account</div>
+                      <input className="input" type="date" value={editHeldInDate} onChange={e => setEditHeldInDate(e.target.value)} />
+                    </>
+                  )}
                 </div>
               )}
               <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
@@ -641,6 +658,16 @@ export function CategoryDetail({
                         t.category === category.name && t.type === category.type ? { ...t, category: editName } : t
                       )
                     })
+                  }
+                  if (category.type === 'allocation' || category.type === 'growth') {
+                    const plan = planOpeningHeldIn({ meta: existingMeta, openingBalance: Number(String(editOpeningBalance).replace(/,/g, '')) || 0, accountId: editHeldIn })
+                    bookUpdate.categoryMeta[metaType][editName] = { ...bookUpdate.categoryMeta[metaType][editName], ...plan.metaPatch }
+                    if (plan.moves.length > 0) {
+                      saveBucketOpening({ bookUpdate, moves: plan.moves, bucketName: editName, date: editHeldInDate })
+                      setShowEditModal(false)
+                      show('Card updated.')
+                      return
+                    }
                   }
                   persistBook(bookUpdate)
                   setShowEditModal(false)

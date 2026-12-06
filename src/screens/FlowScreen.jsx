@@ -3,6 +3,7 @@ import { useAppContext } from '../context/AppContext'
 import { fmtTZS, todayISO, uid, computeAccountBalance } from '../money'
 import { computeIncome } from '../utils/pipeline'
 import { computeEnvelopeSummary } from '../utils/envelopes'
+import { planOpeningHeldIn, describeOpeningHeldIn } from '../utils/openingHeldIn'
 import { withGrowthPercentForMonth, getGrowthPercentForMonth, withBudgetForMonth, getUpkeepGoalPercentForMonth, withUpkeepGoalPercentForMonth } from '../utils/ledger'
 import { TransactionDetail } from '../components/TransactionDetail'
 import { getOpenLoans, loanOutstanding, shiftOpening, bucketLoanTotals } from '../utils/bucketLoans'
@@ -462,7 +463,7 @@ export function FlowScreen() {
   const {
     formatMonthLabel, settings, updateSettings,
     txns, categories, categoryMeta, book, persistBook, show, setSelectedCategory,
-    accounts, accountTxns, groups, clients, updateTxn, delTxn, transferAccount, setTab, setFocusAccountId
+    accounts, accountTxns, groups, clients, updateTxn, delTxn, transferAccount, saveBucketOpening, setTab, setFocusAccountId
   } = useAppContext()
 
   // Budget/percent aren't transactions — they're just category settings — so
@@ -470,6 +471,8 @@ export function FlowScreen() {
   const [editTarget, setEditTarget] = useState(null) // { metaType: 'allocation'|'growth', name, field: 'budget'|'percent' }
   const [editValue, setEditValue] = useState('')
   const [editOpeningBalance, setEditOpeningBalance] = useState('')
+  const [editHeldIn, setEditHeldIn] = useState('')
+  const [editHeldInDate, setEditHeldInDate] = useState(todayISO())
   // Growth % changes take effect from this exact date (YYYY-MM-DD), so a change
   // made today doesn't reshuffle income already distributed earlier this month.
   const [editEffectiveDate, setEditEffectiveDate] = useState(todayISO())
@@ -551,6 +554,8 @@ export function FlowScreen() {
     setEditTarget({ metaType, name, field })
     setEditValue(String(currentValue || 0))
     setEditOpeningBalance(String(categoryMeta[metaType]?.[name]?.openingBalance || 0))
+    setEditHeldIn(categoryMeta[metaType]?.[name]?.openingAccountId || '')
+    setEditHeldInDate(todayISO())
     // Today when viewing the current period, otherwise the first day of the
     // period being viewed (editing a past month shouldn't silently use today).
     const today = todayISO()
@@ -575,7 +580,10 @@ export function FlowScreen() {
           : { ...existingMeta, [field]: nextValue }),
       openingBalance: Number(String(editOpeningBalance).replace(/,/g, '')) || 0
     }
-    persistBook({
+    // Optional "held in": add the opening balance to the account that holds it.
+    const plan = planOpeningHeldIn({ meta: existingMeta, openingBalance: nextMeta.openingBalance, accountId: editHeldIn })
+    Object.assign(nextMeta, plan.metaPatch)
+    const bookUpdate = {
       categoryMeta: {
         ...categoryMeta,
         [metaType]: {
@@ -583,7 +591,9 @@ export function FlowScreen() {
           [name]: nextMeta
         }
       }
-    })
+    }
+    if (plan.moves.length > 0) saveBucketOpening({ bookUpdate, moves: plan.moves, bucketName: name, date: editHeldInDate })
+    else persistBook(bookUpdate)
     show('Updated.')
     setEditTarget(null)
   }
@@ -1190,6 +1200,22 @@ export function FlowScreen() {
                 One-time top-up added straight into Balance, for money this bucket already held before you started tracking it here.
               </div>
             </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Held in (optional)</label>
+              <select value={editHeldIn} onChange={e => setEditHeldIn(e.target.value)}>
+                <option value="">Not tracked</option>
+                {moneyPosition.eligible.map(a => <option key={`hi-${a.id}`} value={a.id}>{a.name}</option>)}
+              </select>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
+                {describeOpeningHeldIn({ meta: categoryMeta[editTarget.metaType]?.[editTarget.name], openingBalance: Number(String(editOpeningBalance).replace(/,/g, '')) || 0, accountId: editHeldIn, accounts, fmt: fmtTZS })}
+              </div>
+            </div>
+            {editHeldIn && (
+              <div className="field" style={{ marginTop: 12 }}>
+                <label>Date added to the account</label>
+                <input type="date" value={editHeldInDate} onChange={e => setEditHeldInDate(e.target.value)} />
+              </div>
+            )}
             <div className="modalActions">
               <button className="btn" onClick={() => setEditTarget(null)}>Cancel</button>
               <button className="btn primary" onClick={saveEdit} disabled={growthOverBy > 0}>Save</button>

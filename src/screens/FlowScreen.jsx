@@ -557,6 +557,8 @@ export function FlowScreen() {
   // against total of the ticked accounts (where it is). Which account holds which
   // bucket is deliberately not tracked — only the two totals need to match.
   const [showAccountPicker, setShowAccountPicker] = useState(false)
+  const [showBucketHistory, setShowBucketHistory] = useState(false)
+  const closeBucket = () => { setBucketSel(null); setShowBucketHistory(false) }
   const [bucketSel, setBucketSel] = useState(null) // { kind: 'upkeep'|'allocation'|'growth'|'unallocated', name }
   const moneyPosition = useMemo(() => {
     // Both sides are valued as of the end of the viewed period (or today, when
@@ -665,6 +667,33 @@ export function FlowScreen() {
   const growthDistributed = envelopeSummary.growth.reduce((s, p) => s + p.distributedThisPeriod, 0)
     + envelopeSummary.growthUnallocated.distributedThisPeriod
   const fundsUpkeepPoolName = envelopeSummary.growth.find(p => p.fundsUpkeep)?.name
+
+  // History for the tapped bucket: what was distributed to it and spent from it
+  // each month, the spending itself, and any income sent straight to it.
+  const bucketHistory = (() => {
+    if (!showBucketHistory || !bucketSel) return null
+    const { kind, name } = bucketSel
+    const upToNow = (txns || []).filter(t => (t.date || '') <= moneyPosition.asOf)
+    const fundingPools = new Set(moneyPosition.summary.growth.filter(p => p.fundsUpkeep).map(p => p.name))
+    const isSpend = (t) => kind === 'upkeep'
+      ? (t.type === 'expense' || (t.type === 'growth' && fundingPools.has(t.category)))
+      : (kind === 'allocation' || kind === 'growth') && t.type === kind && t.category === name
+    const isIncome = (t) => t.type === 'collection' || (t.type === 'income' && !t.reimbursementOf)
+    const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '')
+    const spends = upToNow.filter(isSpend).sort(byDateDesc)
+    const routed = upToNow.filter(t => isIncome(t) && t.routeTo && (kind === 'upkeep' ? t.routeTo.type === 'upkeep' : t.routeTo.type === kind && t.routeTo.name === name)).sort(byDateDesc)
+    const monthKeys = [...new Set(upToNow.filter(t => isIncome(t) || isSpend(t)).map(t => (t.date || '').slice(0, 7)).filter(Boolean))].sort().reverse()
+    const months = monthKeys.map(m => {
+      const sm = computeEnvelopeSummary({ txns: upToNow, categories, categoryMeta }, m)
+      let dist = 0, spent = 0
+      if (kind === 'upkeep') { dist = sm.upkeep.distributedThisPeriod + sm.upkeep.fundedByGrowthThisPeriod; spent = sm.upkeep.spentThisPeriod }
+      else if (kind === 'allocation') { const b = sm.lifestyle.find(x => x.name === name); dist = b?.distributedThisPeriod || 0; spent = b?.spentThisPeriod || 0 }
+      else if (kind === 'growth') { const p = sm.growth.find(x => x.name === name); dist = (p?.fundsUpkeep ? p?.redirectedToUpkeepThisPeriod : p?.distributedThisPeriod) || 0; spent = p?.spentThisPeriod || 0 }
+      else dist = sm.growthUnallocated.distributedThisPeriod
+      return { month: m, dist, spent }
+    }).filter(r => Math.round(r.dist) !== 0 || Math.round(r.spent) !== 0)
+    return { months, spends, routed }
+  })()
 
   // Everything the tap-for-details sheet shows, looked up live so it stays
   // current after a spend or edit.
@@ -831,6 +860,10 @@ export function FlowScreen() {
 
       <div style={{ padding: '0px 16px 40px' }}>
         <div style={{ padding: '16px 0 0' }}>
+          <WhatItsFor groups={moneyPosition.bucketGroups} total={moneyPosition.purposeTotal} bar={moneyPosition.purposes} buffers={moneyPosition.buffers} periodWord={viewGranularity} onOpen={setBucketSel} onAdd={addCategory} />
+        </div>
+
+        <div style={{ padding: '24px 0 0' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ fontSize: 16, fontWeight: 700 }}>Your money</div>
             <button className="miniBtn" type="button" onClick={() => setShowAccountPicker(true)}>⚙ Accounts</button>
@@ -860,7 +893,6 @@ export function FlowScreen() {
             </div>
           )}
 
-          <WhatItsFor groups={moneyPosition.bucketGroups} total={moneyPosition.purposeTotal} bar={moneyPosition.purposes} buffers={moneyPosition.buffers} periodWord={viewGranularity} onOpen={setBucketSel} onAdd={addCategory} />
           {moneyPosition.places.length > 0 && <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} />}
         </div>
         {openLoans.length > 0 && (
@@ -953,7 +985,7 @@ export function FlowScreen() {
       )}
 
       {bucketDetail && (
-        <div className="modalBackdrop" onClick={() => setBucketSel(null)}>
+        <div className="modalBackdrop" onClick={() => closeBucket()}>
           <div className="modalCard" onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700 }}>
@@ -961,7 +993,7 @@ export function FlowScreen() {
                 {bucketDetail.title}
                 {bucketDetail.tag && <span style={{ fontSize: 11, fontWeight: 400, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8 }}>{bucketDetail.tag}</span>}
               </span>
-              <button type="button" onClick={() => setBucketSel(null)} style={{ background: 'none', border: 'none', fontSize: 16, cursor: 'pointer' }}>✕</button>
+              <button type="button" onClick={() => closeBucket()} style={{ background: 'none', border: 'none', fontSize: 16, cursor: 'pointer' }}>✕</button>
             </div>
             <div style={{ textAlign: 'center', margin: '14px 0 6px' }}>
               <div style={{ fontSize: 12, color: '#64748b' }}>Balance</div>
@@ -984,11 +1016,69 @@ export function FlowScreen() {
                 <span style={{ fontWeight: 600, color }}>{value}</span>
               </div>
             ))}
-            {(bucketDetail.onSpend || bucketDetail.onEdit) && (
+            {(
               <div className="modalActions">
-                {bucketDetail.onSpend && <button className="btn" onClick={() => { const go = bucketDetail.onSpend; setBucketSel(null); go() }}>Add spend</button>}
-                {bucketDetail.onEdit && <button className="btn" onClick={() => { const go = bucketDetail.onEdit; setBucketSel(null); go() }}>{bucketDetail.editLabel}</button>}
+                <button className="btn" onClick={() => setShowBucketHistory(true)}>History</button>
+                {bucketDetail.onSpend && <button className="btn" onClick={() => { const go = bucketDetail.onSpend; closeBucket(); go() }}>Add spend</button>}
+                {bucketDetail.onEdit && <button className="btn" onClick={() => { const go = bucketDetail.onEdit; closeBucket(); go() }}>{bucketDetail.editLabel}</button>}
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {bucketHistory && bucketDetail && (
+        <div className="modalBackdrop" onClick={() => setShowBucketHistory(false)}>
+          <div className="modalCard" onClick={e => e.stopPropagation()} style={{ maxHeight: '85vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700 }}>
+                <span style={{ width: 8, height: 8, borderRadius: 4, background: bucketDetail.color }} />
+                {bucketDetail.title} · History
+              </span>
+              <button type="button" onClick={() => setShowBucketHistory(false)} style={{ background: 'none', border: 'none', fontSize: 14, cursor: 'pointer' }}>← Back</button>
+            </div>
+
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748b', margin: '14px 0 4px' }}>By month</div>
+            {bucketHistory.months.length === 0 && <div style={{ fontSize: 12, color: '#94a3b8' }}>Nothing yet.</div>}
+            {bucketHistory.months.map(r => (
+              <div key={r.month} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+                <span>{formatMonthLabel(r.month)}</span>
+                <span style={{ textAlign: 'right' }}>
+                  {r.dist > 0 && <span style={{ color: TONE.plus }}>+{fmtTZS(r.dist)}</span>}
+                  {r.spent > 0 && <span style={{ color: TONE.minus, marginLeft: 10 }}>−{fmtTZS(r.spent)}</span>}
+                  <ChangeNote value={r.dist - r.spent} />
+                </span>
+              </div>
+            ))}
+
+            {bucketHistory.routed.length > 0 && (
+              <>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748b', margin: '16px 0 4px' }}>Income sent here</div>
+                {bucketHistory.routed.map(t => (
+                  <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+                    <span style={{ minWidth: 0 }}>{t.category || 'Income'}<div style={{ fontSize: 11, color: '#94a3b8' }}>{t.date}{t.note ? ` · ${t.note}` : ''}</div></span>
+                    <span style={{ fontWeight: 600, color: TONE.plus, flexShrink: 0 }}>+{fmtTZS(t.amount)}</span>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {bucketSel?.kind !== 'unallocated' && (
+              <>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748b', margin: '16px 0 4px' }}>Spending</div>
+                {bucketHistory.spends.length === 0 && <div style={{ fontSize: 12, color: '#94a3b8' }}>No spending yet.</div>}
+                {bucketHistory.spends.map(t => (
+                  <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+                    <span style={{ minWidth: 0 }}>
+                      {bucketSel?.kind === 'upkeep' ? (t.category || 'Expense') : (t.note || t.category)}
+                      <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                        {t.date} · {accounts.find(a => a.id === t.accountId)?.name || 'No account'}{bucketSel?.kind === 'upkeep' && t.note ? ` · ${t.note}` : ''}
+                      </div>
+                    </span>
+                    <span style={{ fontWeight: 600, color: TONE.minus, flexShrink: 0 }}>−{fmtTZS(t.amount)}</span>
+                  </div>
+                ))}
+              </>
             )}
           </div>
         </div>

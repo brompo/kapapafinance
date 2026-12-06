@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.11",
+        date: "2026-12-06",
+        changes: [
+            'Tap a bucket in "What it\'s for" and choose History to see it month by month (distributed and spent), the spending itself, and any income sent straight to it. The account comparison now sits below the buckets.',
+        ]
+    },
+    {
         version: "4.3.10",
         date: "2026-12-06",
         changes: [

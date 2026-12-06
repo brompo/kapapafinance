@@ -1097,6 +1097,17 @@ export default function AccountDetail({
     onUpsertAccount({ ...account, subAccounts: nextSubs })
     setEditingSubAccountId(null)
   }
+  // Only Unallocated is left: fold its balance back into the account itself so
+  // the account stops showing buckets (same total, no split).
+  function handleRemoveAllBuckets() {
+    const subs = Array.isArray(account.subAccounts) ? account.subAccounts : []
+    if (!subs.length || !subs.every(s => s.isUnallocated)) return
+    const total = subs.reduce((t, s) => t + Number(s.balance || 0), 0)
+    if (!window.confirm(`Stop using buckets on this account? Its balance of ${fmtTZS(total)} stays the same.`)) return
+    onUpsertAccount({ ...account, balance: total, subAccounts: [] })
+    setFilterSubAccountId(null)
+  }
+
   function handleDeleteSubAccount(subId) {
     const sub = (account.subAccounts || []).find(s => s.id === subId)
     if (!sub) return
@@ -1303,6 +1314,11 @@ export default function AccountDetail({
                 {effectiveType === 'debit' && (
                   <button className="btn" type="button" onClick={() => { setNewBucketName(''); setNewBucketAmount(''); setShowAddBucketModal(true) }}>
                     Add Bucket
+                  </button>
+                )}
+                {effectiveType === 'debit' && (account.subAccounts || []).length > 0 && (account.subAccounts || []).every(s => s.isUnallocated) && (
+                  <button className="btn" type="button" style={{ marginTop: 8 }} onClick={handleRemoveAllBuckets}>
+                    Remove buckets
                   </button>
                 )}
                 {effectiveType !== 'debit' && (

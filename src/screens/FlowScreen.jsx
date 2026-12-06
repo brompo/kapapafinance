@@ -220,7 +220,7 @@ function PieWithLabels({ segments, complete, progressPercent, size = 150 }) {
 
 const MONEY_CARD = { padding: '12px 14px', marginTop: 10, borderRadius: 14, background: '#fff', border: '1px solid #e2e8f0' }
 
-function MoneyList({ title, rows, total, emptyText, showBar }) {
+function MoneyList({ title, rows, total, emptyText, showBar, onRowClick }) {
   const positive = rows.filter(r => r.amount > 0)
   return (
     <div style={MONEY_CARD}>
@@ -234,12 +234,19 @@ function MoneyList({ title, rows, total, emptyText, showBar }) {
         </div>
       )}
       {rows.map(r => (
-        <div key={r.key || r.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+        <div
+          key={r.key || r.id}
+          onClick={onRowClick ? () => onRowClick(r) : undefined}
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9', cursor: onRowClick ? 'pointer' : 'default' }}
+        >
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             {r.color && <span style={{ width: 8, height: 8, borderRadius: 4, background: r.color, flexShrink: 0 }} />}
             {r.name}
           </span>
-          <span style={{ fontWeight: 600, flexShrink: 0, color: r.amount < 0 ? '#ef4444' : '#1e293b' }}>{fmtTZS(r.amount)}</span>
+          <span style={{ fontWeight: 600, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, color: r.amount < 0 ? '#ef4444' : '#1e293b' }}>
+            {fmtTZS(r.amount)}
+            {onRowClick && <span style={{ fontSize: 15, color: '#94a3b8', fontWeight: 400 }}>›</span>}
+          </span>
         </div>
       ))}
       {rows.length === 0 && emptyText && <div style={{ fontSize: 12, color: '#94a3b8' }}>{emptyText}</div>}
@@ -441,7 +448,7 @@ export function FlowScreen() {
   const {
     formatMonthLabel, settings, updateSettings,
     txns, categories, categoryMeta, book, persistBook, show, setSelectedCategory,
-    accounts, accountTxns, groups, clients, updateTxn, delTxn, transferAccount
+    accounts, accountTxns, groups, clients, updateTxn, delTxn, transferAccount, setTab, setFocusAccountId
   } = useAppContext()
 
   // Budget/percent aren't transactions — they're just category settings — so
@@ -1081,7 +1088,7 @@ export function FlowScreen() {
             </div>
           )}
 
-          {moneyPosition.places.length > 0 && <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} />}
+          {moneyPosition.places.length > 0 && <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} onRowClick={r => { setFocusAccountId(r.id); setTab('accounts') }} />}
           {moneyPosition.eligible.length >= 2 && (
             <div style={{ display: 'flex', justifyContent: 'center', padding: '14px 0 0' }}>
               <button className="miniBtn" type="button" onClick={openAcctTransfer}>⇄ Transfer Between Accounts</button>

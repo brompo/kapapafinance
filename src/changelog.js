@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.13",
+        date: "2026-12-06",
+        changes: [
+            'On the Family page, tap an account under Where it is to open it in Accounts. An account that only has Unallocated left now has a Remove buckets button, which keeps its balance and hides the bucket split. Fixed transfers into an account with buckets not changing its balance.',
+        ]
+    },
+    {
         version: "4.3.12",
         date: "2026-12-06",
         changes: [

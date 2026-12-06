@@ -218,8 +218,13 @@ export function AppProvider({ children }) {
       if (a.id !== accountId) return a
       const subs = Array.isArray(a.subAccounts) ? a.subAccounts : []
       if (!subs.length) return { ...a, balance: Number(a.balance || 0) + delta }
+      // No (or unknown) bucket given: land on Unallocated, else the first bucket,
+      // so a transfer never silently drops its money.
+      const targetId = subs.some(s => s.id === subAccountId)
+        ? subAccountId
+        : (subs.find(s => s.isUnallocated)?.id || subs[0].id)
       const nextSubs = subs.map(s => (
-        s.id === subAccountId ? { ...s, balance: Number(s.balance || 0) + delta } : s
+        s.id === targetId ? { ...s, balance: Number(s.balance || 0) + delta } : s
       ))
       return { ...a, subAccounts: nextSubs }
     })

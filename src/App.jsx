@@ -57,6 +57,7 @@ function VaultApp() {
             groups={groups}
             categories={categories}
             focusAccountId={focusAccountId}
+            onFocusAccountUsed={() => setFocusAccountId(null)}
             settings={settings}
             onUpdateSettings={updateSettings}
             onDeleteAccountTxn={deleteAccountTxn}

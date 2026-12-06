@@ -836,7 +836,18 @@ export function FlowScreen() {
       else dist = sm.growthUnallocated.distributedThisPeriod
       return { month: m, dist, spent }
     }).filter(r => Math.round(r.dist) !== 0 || Math.round(r.spent) !== 0)
-    return { months, spends, routed }
+    // Money moved between buckets (and loans/repayments), from the book's transfer log.
+    // Upkeep can't be a transfer endpoint, so it never has any.
+    const moves = kind === 'upkeep' ? [] : (Array.isArray(book?.transfers) ? book.transfers : [])
+      .filter(tr => (tr.date || '') <= moneyPosition.asOf)
+      .flatMap(tr => {
+        const mine = (type, nm) => type === kind && nm === name
+        if (mine(tr.toType, tr.toName)) return [{ id: tr.id, date: tr.date, amount: tr.amount, dir: 'in', other: tr.fromName, loan: !!tr.isLoan, repay: !!tr.repaysLoanId }]
+        if (mine(tr.fromType, tr.fromName)) return [{ id: tr.id, date: tr.date, amount: tr.amount, dir: 'out', other: tr.toName, loan: !!tr.isLoan, repay: !!tr.repaysLoanId }]
+        return []
+      })
+      .sort(byDateDesc)
+    return { months, spends, routed, moves }
   })()
 
   // How the viewed period's income was shared out, from the same figures as the Status tab.
@@ -1185,14 +1196,21 @@ export function FlowScreen() {
         <div className="modalBackdrop" onClick={() => closeBucket()}>
           <div className="modalCard" onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700 }}>
+              <span
+                onClick={bucketDetail.onSpend ? () => { const go = bucketDetail.onSpend; closeBucket(); go() } : undefined}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700, cursor: bucketDetail.onSpend ? 'pointer' : 'default' }}
+              >
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: bucketDetail.color }} />
                 {bucketDetail.title}
                 {bucketDetail.tag && <span style={{ fontSize: 11, fontWeight: 400, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8 }}>{bucketDetail.tag}</span>}
+                {bucketDetail.onSpend && <span style={{ fontSize: 16, color: '#94a3b8', fontWeight: 400 }}>›</span>}
               </span>
               <button type="button" onClick={() => closeBucket()} style={{ background: 'none', border: 'none', fontSize: 16, cursor: 'pointer' }}>✕</button>
             </div>
-            <div style={{ textAlign: 'center', margin: '14px 0 6px' }}>
+            <div
+              onClick={bucketDetail.onSpend ? () => { const go = bucketDetail.onSpend; closeBucket(); go() } : undefined}
+              style={{ textAlign: 'center', margin: '14px 0 6px', cursor: bucketDetail.onSpend ? 'pointer' : 'default' }}
+            >
               <div style={{ fontSize: 12, color: '#64748b' }}>Balance</div>
               <div style={{ fontSize: 28, fontWeight: 800, color: bucketDetail.balance == null ? '#94a3b8' : bucketDetail.balance < 0 ? '#ef4444' : '#1e293b' }}>
                 {bucketDetail.balance == null ? '—' : fmtTZS(bucketDetail.balance)}
@@ -1255,6 +1273,21 @@ export function FlowScreen() {
                   <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
                     <span style={{ minWidth: 0 }}>{t.category || 'Income'}<div style={{ fontSize: 11, color: '#94a3b8' }}>{t.date}{t.note ? ` · ${t.note}` : ''}</div></span>
                     <span style={{ fontWeight: 600, color: TONE.plus, flexShrink: 0 }}>+{fmtTZS(t.amount)}</span>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {bucketHistory.moves.length > 0 && (
+              <>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748b', margin: '16px 0 4px' }}>Moved between buckets</div>
+                {bucketHistory.moves.map(m => (
+                  <div key={m.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 13, padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+                    <span style={{ minWidth: 0 }}>
+                      {m.repay ? (m.dir === 'in' ? `Repaid by ${m.other}` : `Repaid to ${m.other}`) : m.loan ? (m.dir === 'in' ? `Borrowed from ${m.other}` : `Lent to ${m.other}`) : (m.dir === 'in' ? `From ${m.other}` : `To ${m.other}`)}
+                      <div style={{ fontSize: 11, color: '#94a3b8' }}>{m.date}</div>
+                    </span>
+                    <span style={{ fontWeight: 600, color: m.dir === 'in' ? TONE.plus : TONE.minus, flexShrink: 0 }}>{m.dir === 'in' ? '+' : '−'}{fmtTZS(m.amount)}</span>
                   </div>
                 ))}
               </>

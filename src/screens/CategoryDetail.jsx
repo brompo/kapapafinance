@@ -1005,27 +1005,25 @@ export function CategoryDetail({
               })}
             </div>
           )}
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
             <span style={{ fontWeight: 700, fontSize: 13, color: '#1e293b' }}>{txnTab === 'activity' ? 'Recent' : 'Upcoming'} {category.name}</span>
             <button onClick={() => setIsSelectMode(!isSelectMode)} style={{ fontSize: 11, color: '#6366f1', fontWeight: 600 }}>{isSelectMode ? 'Cancel' : 'Select'}</button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {groupedTxns.map(([d, items]) => {
               const dayDate = new Date(d)
               const totalOut = items.reduce((s, t) => s + (!isInflowRow(t) ? Number(t.amount || 0) : 0), 0)
               const totalIn = items.reduce((s, t) => s + (isInflowRow(t) ? Number(t.amount || 0) : 0), 0)
               return (
-                <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <div style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    padding: '8px 4px', borderBottom: '1px solid #f8fafc'
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
+                    padding: '2px 4px 0'
                   }}>
-                    <div>
-                      <div style={{ fontSize: 10, fontWeight: 600, color: '#94a3b8' }}>{dayDate.getFullYear()}</div>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: '#4b5563' }}>
-                        {dayDate.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
-                      </div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: '#4b5563' }}>
+                      {dayDate.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
+                      <span style={{ fontSize: 10, fontWeight: 600, color: '#94a3b8', marginLeft: 5 }}>{dayDate.getFullYear()}</span>
                     </div>
                     <div style={{ fontSize: 10, fontWeight: 700, color: totalOut > 0 ? '#ef4444' : '#10b981' }}>
                       {totalOut > 0 ? `OUT ${fmtCompact(totalOut)}` : `IN ${fmtCompact(totalIn)}`}
@@ -1033,22 +1031,22 @@ export function CategoryDetail({
                   </div>
                   {items.map(t => (
                     <div key={t.id} className="catHistoryRow" onClick={() => { if (t._isTransfer) handleDeleteTransfer(t); else openTxnDetail(t) }} style={{
-                      padding: '10px 12px',
-                      borderRadius: 16,
+                      padding: '6px 10px',
+                      borderRadius: 12,
                       background: t._isTransfer ? '#eef2ff' : '#fff',
                       border: t._isTransfer ? '0.5px dashed #c7d2fe' : '0.5px solid #eef2ff',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 12,
+                      gap: 10,
                       transition: 'all 0.2s ease',
                       position: 'relative',
                       cursor: 'pointer'
                     }}>
                       <div style={{
-                        width: 32, height: 32, borderRadius: 16,
+                        width: 26, height: 26, borderRadius: 13, flexShrink: 0,
                         background: t._isTransfer ? '#e0e7ff' : '#fff', border: t._isTransfer ? '1px solid #c7d2fe' : '1px solid #f1f5f9',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontWeight: 700, fontSize: t._isTransfer ? 15 : 13, color: t._isTransfer ? '#6366f1' : '#64748b'
+                        fontWeight: 700, fontSize: t._isTransfer ? 13 : 11, color: t._isTransfer ? '#6366f1' : '#64748b'
                       }}>
                         {t._isTransfer ? '⇄' : category.name.slice(0, 1).toUpperCase()}
                       </div>

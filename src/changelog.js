@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.7",
+        date: "2026-12-06",
+        changes: [
+            '"Where the money sits" now compares two totals: every bucket Balance (including Upkeep) against the accounts you tick under "Choose accounts", with the difference shown. The per-bucket "Held in" account tag has been removed.',
+        ]
+    },
+    {
         version: "4.3.6",
         date: "2026-10-29",
         changes: [

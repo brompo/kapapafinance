@@ -218,12 +218,30 @@ function PieWithLabels({ segments, complete, progressPercent, size = 150 }) {
   )
 }
 
+function MoneyList({ title, rows, total, emptyText }) {
+  return (
+    <div style={{ padding: '10px 12px', marginBottom: 8, borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>{title}</div>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>{fmtTZS(total)}</div>
+      </div>
+      {rows.map(r => (
+        <div key={r.key || r.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#64748b', marginTop: 3 }}>
+          <span>{r.name}</span>
+          <span style={{ color: r.amount < 0 ? '#ef4444' : '#64748b' }}>{fmtTZS(r.amount)}</span>
+        </div>
+      ))}
+      {rows.length === 0 && emptyText && <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>{emptyText}</div>}
+    </div>
+  )
+}
+
 // onSpend (tap the row) opens transaction entry for this category; onEdit
 // (the separate ✎ button) opens the target/%/opening-balance modal. They're
 // deliberately different hit-targets on the same row rather than one click
 // doing both, since "log a spend" and "change my target" are different jobs
 // a person reaches for at different times.
-function FlowRow({ name, sub, heldIn, loanLent, loanBorrowed, expense, note, amount, preTag, preTagValue, tag, tagValue, tagColor, color, onSpend, onEdit }) {
+function FlowRow({ name, sub, loanLent, loanBorrowed, expense, note, amount, preTag, preTagValue, tag, tagValue, tagColor, color, onSpend, onEdit }) {
   return (
     <div
       onClick={onSpend}
@@ -240,13 +258,6 @@ function FlowRow({ name, sub, heldIn, loanLent, loanBorrowed, expense, note, amo
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
-        {heldIn && (
-          <span style={{
-            display: 'inline-block', maxWidth: '100%', fontSize: 9, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase',
-            color: '#64748b', background: '#e2e8f0', borderRadius: 6, padding: '1px 5px', margin: '2px 0',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'top'
-          }}>{heldIn}</span>
-        )}
         {expense > 0 && <div style={{ fontSize: 11, color: '#ef4444', fontWeight: 400 }}>Exp: {fmtTZS(expense)}</div>}
         <div style={{ fontSize: 11, color: '#94a3b8' }}>{sub}</div>
         {loanLent > 0 && <div style={{ fontSize: 11, fontWeight: 600, color: '#047857' }}>Lent out: {fmtTZS(loanLent)}</div>}
@@ -360,7 +371,6 @@ export function FlowScreen() {
   const [editTarget, setEditTarget] = useState(null) // { metaType: 'allocation'|'growth', name, field: 'budget'|'percent' }
   const [editValue, setEditValue] = useState('')
   const [editOpeningBalance, setEditOpeningBalance] = useState('')
-  const [editHeldIn, setEditHeldIn] = useState('')
   // Growth % changes take effect from this exact date (YYYY-MM-DD), so a change
   // made today doesn't reshuffle income already distributed earlier this month.
   const [editEffectiveDate, setEditEffectiveDate] = useState(todayISO())
@@ -435,7 +445,6 @@ export function FlowScreen() {
     setEditTarget({ metaType, name, field })
     setEditValue(String(currentValue || 0))
     setEditOpeningBalance(String(categoryMeta[metaType]?.[name]?.openingBalance || 0))
-    setEditHeldIn(categoryMeta[metaType]?.[name]?.heldIn || '')
     // Today when viewing the current period, otherwise the first day of the
     // period being viewed (editing a past month shouldn't silently use today).
     const today = todayISO()
@@ -460,8 +469,6 @@ export function FlowScreen() {
           : { ...existingMeta, [field]: nextValue }),
       openingBalance: Number(String(editOpeningBalance).replace(/,/g, '')) || 0
     }
-    if (editHeldIn) nextMeta.heldIn = editHeldIn
-    else delete nextMeta.heldIn
     persistBook({
       categoryMeta: {
         ...categoryMeta,
@@ -580,43 +587,50 @@ export function FlowScreen() {
     setTransferAmount('')
   }
 
-  // "Where the money sits": each bucket's Balance grouped under the account it
-  // is tagged as held in (categoryMeta[..].heldIn). Purely a view — account
-  // balances remain the source of truth, this just shows how much of each is
-  // spoken for by buckets. A fundsUpkeep pool carries no Balance of its own
-  // (it folds into Upkeep), so its pre-distribution carry stands in.
-  const heldInSummary = useMemo(() => {
-    const rows = [
-      ...envelopeSummary.lifestyle.map(b => ({ type: 'allocation', name: b.name, amount: b.balance })),
-      ...envelopeSummary.growth.map(p => ({
-        type: 'growth', name: p.name,
-        amount: p.fundsUpkeep ? p.broughtForward - p.spentThisPeriod : p.balance
-      }))
-    ]
-    const byAccount = new Map()
-    const unassigned = []
-    for (const r of rows) {
-      const id = categoryMeta[r.type]?.[r.name]?.heldIn
-      const acc = id && accounts.find(a => a.id === id)
-      if (!acc) { unassigned.push(r); continue }
-      if (!byAccount.has(acc.id)) byAccount.set(acc.id, { account: acc, buckets: [], total: 0 })
-      const entry = byAccount.get(acc.id)
-      entry.buckets.push(r)
-      entry.total += r.amount
-    }
-    const groupsList = Array.from(byAccount.values()).map(e => ({
-      ...e, actual: computeAccountBalance(e.account, accountTxns || [], groups || [])
-    })).sort((a, b) => b.total - a.total)
-    return {
-      groups: groupsList,
-      unassigned,
-      unassignedTotal: unassigned.reduce((s, r) => s + r.amount, 0)
-    }
-  }, [envelopeSummary, categoryMeta, accounts, accountTxns, groups])
+  // "Where the money sits": total of every bucket Balance (what the money is for)
+  // against total of the ticked accounts (where it is). Which account holds which
+  // bucket is deliberately not tracked — only the two totals need to match.
+  const [showAccountPicker, setShowAccountPicker] = useState(false)
+  const moneyPosition = useMemo(() => {
+    // Always as of today, whatever period is being viewed: account balances
+    // exclude future-dated entries, so the bucket side must too.
+    const today = todayISO()
+    const asOfToday = computeEnvelopeSummary(
+      { txns: (txns || []).filter(t => (t.date || '') <= today), categories, categoryMeta },
+      today.slice(0, 7)
+    )
+    // A fundsUpkeep pool has no row of its own: its reserve is inside Upkeep's Balance.
+    const purposes = [
+      { key: 'upkeep', name: 'Upkeep', amount: asOfToday.upkeep.balance },
+      ...asOfToday.lifestyle.map(b => ({ key: `allocation::${b.name}`, name: b.name, amount: b.balance })),
+      ...asOfToday.growth.filter(p => !p.fundsUpkeep).map(p => ({ key: `growth::${p.name}`, name: p.name, amount: p.balance })),
+      { key: 'unallocated', name: 'Unallocated', amount: asOfToday.growthUnallocated.balance }
+    ].filter(r => Math.round(r.amount) !== 0)
 
-  const heldInName = (type, name) => {
-    const id = categoryMeta[type]?.[name]?.heldIn
-    return id ? accounts.find(a => a.id === id)?.name : undefined
+    const eligible = accounts
+      .filter(a => !a.archived)
+      .filter(a => (a.accountType || (groups || []).find(g => g.id === a.groupId)?.type) !== 'credit')
+      .map(a => ({ id: a.id, name: a.name, amount: computeAccountBalance(a, accountTxns || [], groups || []) }))
+
+    // Until the user has ticked their own list, start from accounts that have
+    // received income, plus any previously tagged as holding a bucket.
+    const suggested = [
+      ...(txns || []).filter(t => t.type === 'collection' || (t.type === 'income' && !t.reimbursementOf)).map(t => t.accountId),
+      ...['allocation', 'growth'].flatMap(type => Object.values(categoryMeta[type] || {}).map(m => m?.heldIn))
+    ]
+    const selected = new Set(settings.familyAccountIds || suggested.filter(Boolean))
+    const places = eligible.filter(a => selected.has(a.id)).sort((a, b) => b.amount - a.amount)
+
+    const purposeTotal = purposes.reduce((s, r) => s + r.amount, 0)
+    const placeTotal = places.reduce((s, r) => s + r.amount, 0)
+    return { purposes, places, eligible, selected, purposeTotal, placeTotal, difference: Math.round(placeTotal - purposeTotal) }
+  }, [categories, categoryMeta, accounts, accountTxns, groups, txns, settings.familyAccountIds])
+
+  const toggleFamilyAccount = (id) => {
+    const next = new Set(moneyPosition.selected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    updateSettings({ ...settings, familyAccountIds: [...next] })
   }
 
   const openLoans = useMemo(() => getOpenLoans(book?.transfers), [book])
@@ -806,7 +820,6 @@ export function FlowScreen() {
             key={b.name}
             name={b.name}
             sub={`B/F: ${fmtTZS(b.broughtForward)}`}
-            heldIn={heldInName('allocation', b.name)}
             loanLent={bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns).lent}
             loanBorrowed={bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns).borrowed}
             expense={b.spentThisPeriod}
@@ -830,7 +843,6 @@ export function FlowScreen() {
             key={p.name}
             name={`${p.name} (${p.percent}%)`}
             sub={`B/F: ${fmtTZS(p.broughtForward)}`}
-            heldIn={heldInName('growth', p.name)}
             loanLent={bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns).lent}
             loanBorrowed={bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns).borrowed}
             expense={p.spentThisPeriod}
@@ -882,39 +894,24 @@ export function FlowScreen() {
           <button className="miniBtn" type="button" onClick={openTransfer}>⇄ Transfer Between Buckets</button>
         </div>
 
-        {heldInSummary.groups.length > 0 && (
-          <div style={{ padding: '24px 16px 0' }}>
-            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.6, color: '#64748b', marginBottom: 8 }}>WHERE THE MONEY SITS</div>
-            {heldInSummary.groups.map(g => (
-              <div key={g.account.id} style={{ padding: '10px 12px', marginBottom: 8, borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <div style={{ fontSize: 13, fontWeight: 700 }}>{g.account.name}</div>
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>{fmtTZS(g.total)}</div>
-                </div>
-                {g.buckets.map(b => (
-                  <div key={`${b.type}::${b.name}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#64748b', marginTop: 3 }}>
-                    <span>{b.name}</span>
-                    <span style={{ color: b.amount < 0 ? '#ef4444' : '#64748b' }}>{fmtTZS(b.amount)}</span>
-                  </div>
-                ))}
-                <div style={{ fontSize: 11, marginTop: 6, fontWeight: 600, color: g.actual - g.total < 0 ? '#ef4444' : '#94a3b8' }}>
-                  Account balance {fmtTZS(g.actual)} · {g.actual - g.total < 0 ? 'short by' : 'unassigned'} {fmtTZS(Math.abs(g.actual - g.total))}
-                </div>
-              </div>
-            ))}
-            {heldInSummary.unassigned.length > 0 && (
-              <div style={{ padding: '10px 12px', borderRadius: 14, border: '1px dashed #cbd5e1' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#64748b' }}>Not assigned</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#64748b' }}>{fmtTZS(heldInSummary.unassignedTotal)}</div>
-                </div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>
-                  {heldInSummary.unassigned.map(b => b.name).join(', ')}
-                </div>
-              </div>
-            )}
+        <div style={{ padding: '24px 16px 0' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.6, color: '#64748b' }}>WHERE THE MONEY SITS</div>
+            <button className="miniBtn" type="button" onClick={() => setShowAccountPicker(true)}>Choose accounts</button>
           </div>
-        )}
+          <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 8 }}>As of today</div>
+          <MoneyList title="What it's for" rows={moneyPosition.purposes} total={moneyPosition.purposeTotal} emptyText="No bucket has a balance yet." />
+          <MoneyList title="Where it is" rows={moneyPosition.places} total={moneyPosition.placeTotal} emptyText="No accounts chosen yet." />
+          {(moneyPosition.purposes.length > 0 || moneyPosition.places.length > 0) && <div style={{
+            display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '10px 12px', borderRadius: 14,
+            background: moneyPosition.difference === 0 ? '#dcfce7' : '#fee2e2', color: moneyPosition.difference === 0 ? '#16a34a' : '#ef4444'
+          }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>
+              {moneyPosition.difference === 0 ? 'Matched ✓' : moneyPosition.difference < 0 ? 'Accounts short by' : 'Accounts over by'}
+            </div>
+            <div style={{ fontSize: 14, fontWeight: 800 }}>{fmtTZS(Math.abs(moneyPosition.difference))}</div>
+          </div>}
+        </div>
       </div>
 
       {editTarget && (
@@ -955,16 +952,6 @@ export function FlowScreen() {
                 One-time top-up added straight into Balance, for money this bucket already held before you started tracking it here.
               </div>
             </div>
-            <div className="field" style={{ marginTop: 12 }}>
-              <label>Held in (account)</label>
-              <select value={editHeldIn} onChange={e => setEditHeldIn(e.target.value)}>
-                <option value="">— Not set —</option>
-                {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
-                Where this bucket's money physically sits. Only a label — it doesn't move any money.
-              </div>
-            </div>
             <div className="modalActions">
               <button className="btn" onClick={() => setEditTarget(null)}>Cancel</button>
               <button className="btn primary" onClick={saveEdit} disabled={growthOverBy > 0}>Save</button>
@@ -987,6 +974,24 @@ export function FlowScreen() {
             <div className="modalActions">
               <button className="btn" onClick={() => setShowGoalEdit(false)}>Cancel</button>
               <button className="btn primary" onClick={saveGoalEdit}>Save</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAccountPicker && (
+        <div className="modalBackdrop" onClick={() => setShowAccountPicker(false)}>
+          <div className="modalCard" onClick={e => e.stopPropagation()} style={{ maxHeight: '85vh', overflowY: 'auto' }}>
+            <div className="modalTitle">Accounts holding family money</div>
+            {moneyPosition.eligible.map(a => (
+              <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', cursor: 'pointer' }}>
+                <input type="checkbox" checked={moneyPosition.selected.has(a.id)} onChange={() => toggleFamilyAccount(a.id)} />
+                <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{a.name}</span>
+                <span style={{ fontSize: 12, color: '#64748b' }}>{fmtTZS(a.amount)}</span>
+              </label>
+            ))}
+            <div className="modalActions">
+              <button className="btn primary" onClick={() => setShowAccountPicker(false)}>Done</button>
             </div>
           </div>
         </div>

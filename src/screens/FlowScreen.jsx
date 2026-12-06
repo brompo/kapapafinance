@@ -406,12 +406,13 @@ function WhatItsFor({ groups, total, bar, buffers, periodWord, onOpen, onAdd }) 
                 <button type="button" onClick={() => onAdd(g.add)} style={{ fontSize: 12, fontWeight: 400, letterSpacing: 0, textTransform: 'none', color: '#64748b', background: 'none', border: 'none', padding: 0, marginLeft: 8, cursor: 'pointer' }}>+ Add</button>
               )}
             </span>
-            <span style={{ fontSize: 12 }}><ChangeNote value={g.change} style={{ marginLeft: 0 }} /></span>
+            <span style={{ fontSize: 12 }}>{g.rows.length !== 1 && <ChangeNote value={g.change} style={{ marginLeft: 0 }} />}</span>
           </div>
           {g.rows.map((r, i) => (
-            <div key={r.key} onClick={() => onOpen(r.sel)} role="button" style={{
+            <div key={r.key} style={{ borderTop: i > 0 ? '1px solid #f1f5f9' : 'none' }}>
+            <div onClick={() => onOpen(r.sel)} role="button" style={{
               display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, padding: '9px 0',
-              borderTop: i > 0 ? '1px solid #f1f5f9' : 'none', fontSize: 14, cursor: 'pointer'
+              fontSize: 14, cursor: 'pointer'
             }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <span style={{ width: 9, height: 9, borderRadius: 5, background: r.color, flexShrink: 0 }} />
@@ -423,6 +424,19 @@ function WhatItsFor({ groups, total, bar, buffers, periodWord, onOpen, onAdd }) 
               <span style={{ fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap', color: r.amount < 0 ? TONE.minus : undefined }}>
                 <ChangeNote value={r.change} style={{ marginLeft: 0, marginRight: 8 }} />{fmtTZS(r.amount)}
               </span>
+            </div>
+            {r.lines && (
+              <div onClick={() => onOpen(r.sel)} style={{ margin: '-2px 0 8px 17px', padding: '6px 10px', borderRadius: 10, background: '#f8fafc', cursor: 'pointer' }}>
+                {r.lines.map(l => (
+                  <div key={l.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, padding: '2px 0', color: '#64748b' }}>
+                    <span>{l.label}</span>
+                    <span style={{ color: l.value < 0 ? TONE.minus : l.signed && l.value > 0 ? TONE.plus : undefined }}>
+                      {l.signed && l.value > 0 ? '+' : l.value < 0 ? '−' : ''}{fmtTZS(Math.abs(l.value))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             </div>
           ))}
           {g.rows.length === 0 && <div style={{ fontSize: 12, color: '#94a3b8', padding: '2px 0 6px' }}>None yet.</div>}
@@ -718,7 +732,15 @@ export function FlowScreen() {
         key: 'upkeep', title: 'Upkeep',
         rows: [{
           key: 'upkeep', sel: { kind: 'upkeep' }, name: 'Upkeep', amount: upkeep.balance, color: UPKEEP_COLOR,
-          change: upkeep.distributedThisPeriod + upkeep.fundedByGrowthThisPeriod - upkeep.spentThisPeriod
+          // The change lives in the breakdown below the row instead of in brackets.
+          change: 0,
+          // How the balance is made up: carried in, spent, and gained (budget shared
+          // plus any top-up from the Up buffer).
+          lines: [
+            { label: 'Brought forward', value: upkeep.broughtForward },
+            { label: `Spent this ${viewGranularity}`, value: -upkeep.spentThisPeriod },
+            { label: `Gained this ${viewGranularity}`, value: upkeep.distributedThisPeriod + upkeep.fundedByGrowthThisPeriod, signed: true }
+          ]
         }]
       },
       {
@@ -1233,7 +1255,12 @@ export function FlowScreen() {
             ))}
             {(
               <div className="modalActions">
-                <button className="btn" onClick={() => setShowBucketHistory(true)}>History</button>
+                <button className="btn" onClick={() => {
+                  // Lifestyle and Growth buckets have a category page whose Activity tab is the log
+                  // (spending, income sent here, bucket transfers). Upkeep and Unallocated don't, so they keep the History sheet.
+                  if (bucketSel?.kind === 'allocation' || bucketSel?.kind === 'growth') { const go = bucketDetail.onSpend; closeBucket(); go() }
+                  else setShowBucketHistory(true)
+                }}>History</button>
                 {bucketDetail.onSpend && <button className="btn" onClick={() => { const go = bucketDetail.onSpend; closeBucket(); go() }}>Add spend</button>}
                 {bucketDetail.onEdit && <button className="btn" onClick={() => { const go = bucketDetail.onEdit; closeBucket(); go() }}>{bucketDetail.editLabel}</button>}
               </div>

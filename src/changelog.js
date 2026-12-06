@@ -3,7 +3,7 @@ export const CHANGELOG = [
         version: "4.3.13",
         date: "2026-12-06",
         changes: [
-            'On the Family page, tap an account under Where it is to open it in Accounts. An account that only has Unallocated left now has a Remove buckets button, which keeps its balance and hides the bucket split. Fixed transfers into an account with buckets not changing its balance. In What it\'s for, the change in brackets now comes before the balance so the balances line up. A bucket\'s History now lists money moved in or out of it, including loans and repayments. Tap a bucket\'s name or balance in its details to open its log, and the log lists are more compact.',
+            'On the Family page, tap an account under Where it is to open it in Accounts. An account that only has Unallocated left now has a Remove buckets button, which keeps its balance and hides the bucket split. Fixed transfers into an account with buckets not changing its balance. In What it\'s for, the change in brackets now comes before the balance so the balances line up. A bucket\'s History now lists money moved in or out of it, including loans and repayments. Tap a bucket\'s name or balance in its details to open its log, and the log lists are more compact. The Upkeep row in What it\'s for now shows brought forward, spent this month, and gained this month under its balance.',
         ]
     },
     {

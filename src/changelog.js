@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.12",
+        date: "2026-12-06",
+        changes: [
+            'The Family page now has Distribution and Status tabs. Distribution shows how the period\'s income was shared: the pie, then the amount each Upkeep, Lifestyle and Growth bucket received, with Upkeep checked against your goal and any income sent straight to a bucket.',
+        ]
+    },
+    {
         version: "4.3.11",
         date: "2026-12-06",
         changes: [

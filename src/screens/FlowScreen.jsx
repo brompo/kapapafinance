@@ -259,6 +259,68 @@ function ChangeNote({ value, style }) {
   )
 }
 
+// How the period's income was shared out: a split bar, then each group with the
+// amount every bucket received. Income sent straight to a bucket is listed last.
+function DistributionCard({ data, periodWord, goalNote, routedNotes }) {
+  const pct = (v) => (data.total > 0 ? Math.round((v / data.total) * 100) : 0)
+  return (
+    <div style={MONEY_CARD}>
+      <div style={{ fontSize: 15, fontWeight: 700 }}>How {fmtTZS(data.total)} was shared</div>
+      {data.total <= 0 ? (
+        <div style={{ fontSize: 12, color: '#94a3b8', padding: '8px 0 6px' }}>No income to share this {periodWord} yet.</div>
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: 2, height: 10, borderRadius: 4, overflow: 'hidden', margin: '10px 0 4px' }}>
+            {data.groups.filter(g => g.total > 0).map(g => <span key={g.key} style={{ flex: `${g.total} 1 0`, background: g.color }} />)}
+          </div>
+          <div style={{ fontSize: 12, color: '#64748b' }}>{data.groups.map(g => `${g.title} ${pct(g.total)}%`).join(' · ')}</div>
+          {data.groups.map((g, gi) => (
+            <div key={g.key}>
+              <div style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '12px 0 4px',
+                borderTop: '1px solid #f1f5f9', marginTop: gi === 0 ? 10 : 6
+              }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748b' }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 5, background: g.color }} />
+                  {g.title} · {pct(g.total)}%
+                </span>
+                <span style={{ fontSize: 14, fontWeight: 700 }}>{fmtTZS(g.total)}</span>
+              </div>
+              {g.rows.map((r, i) => (
+                <div key={r.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, padding: '8px 0 8px 17px', borderTop: i > 0 ? '1px solid #f1f5f9' : 'none', fontSize: 14 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, color: r.amount > 0 ? undefined : '#94a3b8' }}>
+                    {r.name}
+                    {(r.tags || []).map(t => (
+                      <span key={t} style={{ fontSize: 11, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8 }}>{t}</span>
+                    ))}
+                  </span>
+                  <span style={{ color: r.amount > 0 ? undefined : '#94a3b8' }}>{fmtTZS(r.amount)}</span>
+                </div>
+              ))}
+              {g.key === 'upkeep' && goalNote && (
+                <div style={{ fontSize: 12, color: goalNote.over ? TONE.minus : TONE.plus, padding: '2px 0 6px 17px' }}>{goalNote.text}</div>
+              )}
+            </div>
+          ))}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 14, fontWeight: 700, padding: '10px 0 6px', borderTop: '1px solid #f1f5f9', marginTop: 8 }}>
+            <span>Total shared</span><span>{fmtTZS(data.total)}</span>
+          </div>
+          {routedNotes.length > 0 && (
+            <div style={{ borderTop: '1px solid #f1f5f9', padding: '8px 0 6px' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748b', paddingBottom: 4 }}>Sent straight to a bucket</div>
+              {routedNotes.map(n => (
+                <div key={n.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 13, padding: '3px 0', color: '#64748b' }}>
+                  <span>{n.label}</span><span>{fmtTZS(n.amount)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 // What every shilling in the family buckets is for: one split bar, then Upkeep,
 // Lifestyle and Growth as groups. Each row is a bucket's balance with its net
 // change for the viewed period in brackets; tap a row for the full breakdown.
@@ -557,6 +619,7 @@ export function FlowScreen() {
   // against total of the ticked accounts (where it is). Which account holds which
   // bucket is deliberately not tracked — only the two totals need to match.
   const [showAccountPicker, setShowAccountPicker] = useState(false)
+  const [flowTab, setFlowTab] = useState('status') // 'status' | 'distribution'
   const [showBucketHistory, setShowBucketHistory] = useState(false)
   const closeBucket = () => { setBucketSel(null); setShowBucketHistory(false) }
   const [bucketSel, setBucketSel] = useState(null) // { kind: 'upkeep'|'allocation'|'growth'|'unallocated', name }
@@ -694,6 +757,35 @@ export function FlowScreen() {
     }).filter(r => Math.round(r.dist) !== 0 || Math.round(r.spent) !== 0)
     return { months, spends, routed }
   })()
+
+  // How the viewed period's income was shared out, from the same figures as the Status tab.
+  const distribution = (() => {
+    const sm = moneyPosition.summary
+    const buffer = sm.growth.find(p => p.fundsUpkeep)
+    const upkeepRows = [
+      { key: 'own', name: 'Upkeep budget', amount: sm.upkeep.distributedThisPeriod },
+      ...(sm.upkeep.fundedByGrowthThisPeriod > 0 ? [{ key: 'buffer', name: `From ${buffer?.name || 'Growth'}`, tags: buffer ? [`${buffer.percent}% of Growth`] : [], amount: sm.upkeep.fundedByGrowthThisPeriod }] : [])
+    ]
+    const lifestyleRows = sm.lifestyle.map(b => ({ key: b.name, name: b.name, amount: b.distributedThisPeriod }))
+    const growthRows = [...sm.growth].filter(p => !p.fundsUpkeep).sort((a, b) => b.percent - a.percent)
+      .map(p => ({ key: p.name, name: p.name, tags: [`${p.percent}%`], amount: p.distributedThisPeriod }))
+    if (sm.growthUnallocated.distributedThisPeriod > 0) growthRows.push({ key: 'unallocated', name: 'Unallocated', amount: sm.growthUnallocated.distributedThisPeriod })
+    const sum = (rows) => rows.reduce((t, r) => t + r.amount, 0)
+    const groups = [
+      { key: 'upkeep', title: 'Upkeep', color: UPKEEP_COLOR, rows: upkeepRows },
+      { key: 'lifestyle', title: 'Lifestyle', color: LIFESTYLE_PALETTE[0], rows: lifestyleRows },
+      { key: 'growth', title: 'Growth', color: GROWTH_PALETTE[0], rows: growthRows }
+    ].map(g => ({ ...g, total: sum(g.rows) }))
+    return { groups, total: groups.reduce((t, g) => t + g.total, 0) }
+  })()
+  const routedNotes = incomeInfo.collectionRows
+    .filter(t => t.routeTo && t.net > 0)
+    .map(t => ({ id: t.id, label: `${t.category || 'Income'} → ${t.routeTo.type === 'upkeep' ? 'Upkeep' : t.routeTo.name}`, amount: t.net }))
+  const goalNote = incomeInfo.income > 0 ? (
+    upkeepGoalOver
+      ? { over: true, text: `Over your ${upkeepGoalPercent}% goal by ${Math.round((upkeepActualPercent - upkeepGoalPercent) * 10) / 10}%` }
+      : { over: false, text: `Within your ${upkeepGoalPercent}% goal` }
+  ) : null
 
   // Everything the tap-for-details sheet shows, looked up live so it stays
   // current after a spend or edit.
@@ -846,9 +938,7 @@ export function FlowScreen() {
         </span>
       </div>
 
-      <PieWithLabels segments={ringSegments} complete={upkeepFundingComplete} progressPercent={upkeepFundingPercent} />
-
-      <div style={{ display: 'flex', justifyContent: 'center', padding: '0 16px' }}>
+      <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 16px 0' }}>
         <button className="miniBtn" type="button" onClick={() => setShowIncomePicker(true)}>+ Add Income</button>
       </div>
 
@@ -858,6 +948,26 @@ export function FlowScreen() {
         </div>
       )}
 
+      <div style={{ display: 'flex', background: '#f1f5f9', borderRadius: 12, padding: 3, margin: '14px 16px 0' }}>
+        {[['distribution', 'Distribution'], ['status', 'Status']].map(([key, label]) => (
+          <button key={key} type="button" onClick={() => setFlowTab(key)} style={{
+            flex: 1, padding: '8px 0', fontSize: 13, fontWeight: flowTab === key ? 700 : 500, borderRadius: 10, cursor: 'pointer',
+            border: flowTab === key ? '1px solid #e2e8f0' : '1px solid transparent',
+            background: flowTab === key ? '#fff' : 'transparent', color: flowTab === key ? '#1e293b' : '#64748b'
+          }}>{label}</button>
+        ))}
+      </div>
+
+      {flowTab === 'distribution' && (
+        <>
+          <PieWithLabels segments={ringSegments} complete={upkeepFundingComplete} progressPercent={upkeepFundingPercent} />
+          <div style={{ padding: '0 16px 40px' }}>
+            <DistributionCard data={distribution} periodWord={viewGranularity} goalNote={goalNote} routedNotes={routedNotes} />
+          </div>
+        </>
+      )}
+
+      {flowTab === 'status' && (
       <div style={{ padding: '0px 16px 40px' }}>
         <div style={{ padding: '16px 0 0' }}>
           <WhatItsFor groups={moneyPosition.bucketGroups} total={moneyPosition.purposeTotal} bar={moneyPosition.purposes} buffers={moneyPosition.buffers} periodWord={viewGranularity} onOpen={setBucketSel} onAdd={addCategory} />
@@ -918,6 +1028,7 @@ export function FlowScreen() {
         </div>
 
       </div>
+      )}
 
       {editTarget && (
         <div className="modalBackdrop" onClick={() => setEditTarget(null)}>

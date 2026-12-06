@@ -421,7 +421,7 @@ function WhatItsFor({ groups, total, bar, buffers, periodWord, onOpen, onAdd }) 
                 ))}
               </span>
               <span style={{ fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap', color: r.amount < 0 ? TONE.minus : undefined }}>
-                {fmtTZS(r.amount)}<ChangeNote value={r.change} />
+                <ChangeNote value={r.change} style={{ marginLeft: 0, marginRight: 8 }} />{fmtTZS(r.amount)}
               </span>
             </div>
           ))}

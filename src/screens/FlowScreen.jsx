@@ -259,6 +259,56 @@ function ChangeNote({ value, style }) {
   )
 }
 
+// `info(name)` is optional — when given, each row shows spent-vs-budget under
+// the category name (used for Upkeep, where that's the number that matters
+// before you tap in; Income/Collections have no budget concept, so they skip it).
+function CategoryPickList({ names, onPick, onAddNew, info }) {
+  return (
+    <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+      {names.length === 0 && (
+        <div style={{ fontSize: 12, color: '#94a3b8', padding: '8px 0' }}>No categories yet.</div>
+      )}
+      {names.map(name => {
+        const i = info?.(name)
+        return (
+          <button
+            key={name}
+            type="button"
+            onClick={() => onPick(name)}
+            style={{
+              display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between',
+              textAlign: 'left', padding: '10px 10px',
+              border: 'none', borderBottom: '1px solid #f1f5f9', background: 'none',
+              cursor: 'pointer'
+            }}
+          >
+            <span style={{ fontSize: 14, fontWeight: 600, color: '#1e293b' }}>{name}</span>
+            {i && (
+              <span style={{ textAlign: 'right', flexShrink: 0, marginLeft: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: i.spent > i.budget ? '#ef4444' : '#1e293b' }}>{fmtTZS(i.spent)}</div>
+                <div style={{ fontSize: 10, color: '#94a3b8' }}>of {fmtTZS(i.budget)}</div>
+              </span>
+            )}
+          </button>
+        )
+      })}
+      {onAddNew && (
+        <button
+          type="button"
+          onClick={onAddNew}
+          style={{
+            display: 'block', width: '100%', textAlign: 'left', padding: '12px 10px',
+            border: 'none', background: 'none',
+            fontSize: 14, fontWeight: 700, color: '#6366f1', cursor: 'pointer'
+          }}
+        >
+          + Add category
+        </button>
+      )}
+    </div>
+  )
+}
+
 // How the period's income was shared out: a split bar, then each group with the
 // amount every bucket received. Income sent straight to a bucket is listed last.
 function DistributionCard({ data, periodWord, goalNote, routedNotes }) {
@@ -781,11 +831,6 @@ export function FlowScreen() {
   const routedNotes = incomeInfo.collectionRows
     .filter(t => t.routeTo && t.net > 0)
     .map(t => ({ id: t.id, label: `${t.category || 'Income'} → ${t.routeTo.type === 'upkeep' ? 'Upkeep' : t.routeTo.name}`, amount: t.net }))
-  const goalNote = incomeInfo.income > 0 ? (
-    upkeepGoalOver
-      ? { over: true, text: `Over your ${upkeepGoalPercent}% goal by ${Math.round((upkeepActualPercent - upkeepGoalPercent) * 10) / 10}%` }
-      : { over: false, text: `Within your ${upkeepGoalPercent}% goal` }
-  ) : null
 
   // Everything the tap-for-details sheet shows, looked up live so it stays
   // current after a spend or edit.
@@ -857,6 +902,11 @@ export function FlowScreen() {
   const upkeepGoalOver = upkeepActualPercent > upkeepGoalPercent
   // Goal is a ceiling (≤), so landing at or under it counts as met once there's income.
   const upkeepGoalMet = incomeInfo.income > 0 && !upkeepGoalOver
+  const goalNote = incomeInfo.income > 0 ? (
+    upkeepGoalOver
+      ? { over: true, text: `Over your ${upkeepGoalPercent}% goal by ${Math.round((upkeepActualPercent - upkeepGoalPercent) * 10) / 10}%` }
+      : { over: false, text: `Within your ${upkeepGoalPercent}% goal` }
+  ) : null
 
   const openGoalEdit = () => {
     setEditGoalValue(String(upkeepGoalPercent))
@@ -938,15 +988,17 @@ export function FlowScreen() {
         </span>
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 16px 0' }}>
-        <button className="miniBtn" type="button" onClick={() => setShowIncomePicker(true)}>+ Add Income</button>
-      </div>
-
       {incomeInfo.isLegacyFallback && (
         <div style={{ padding: '4px 16px 0', fontSize: 11, color: '#8b90b2' }}>
           No Collections recorded yet this {viewGranularity} — Income includes legacy entries shown as already-clean.
         </div>
       )}
+
+      <PieWithLabels segments={ringSegments} complete={upkeepFundingComplete} progressPercent={upkeepFundingPercent} />
+
+      <div style={{ display: 'flex', justifyContent: 'center', padding: '0 16px' }}>
+        <button className="miniBtn" type="button" onClick={() => setShowIncomePicker(true)}>+ Add Income</button>
+      </div>
 
       <div style={{ display: 'flex', background: '#f1f5f9', borderRadius: 12, padding: 3, margin: '14px 16px 0' }}>
         {[['distribution', 'Distribution'], ['status', 'Status']].map(([key, label]) => (
@@ -960,7 +1012,6 @@ export function FlowScreen() {
 
       {flowTab === 'distribution' && (
         <>
-          <PieWithLabels segments={ringSegments} complete={upkeepFundingComplete} progressPercent={upkeepFundingPercent} />
           <div style={{ padding: '0 16px 40px' }}>
             <DistributionCard data={distribution} periodWord={viewGranularity} goalNote={goalNote} routedNotes={routedNotes} />
           </div>
@@ -969,7 +1020,7 @@ export function FlowScreen() {
 
       {flowTab === 'status' && (
       <div style={{ padding: '0px 16px 40px' }}>
-        <div style={{ padding: '16px 0 0' }}>
+        <div style={{ marginTop: -6 }}>
           <WhatItsFor groups={moneyPosition.bucketGroups} total={moneyPosition.purposeTotal} bar={moneyPosition.purposes} buffers={moneyPosition.buffers} periodWord={viewGranularity} onOpen={setBucketSel} onAdd={addCategory} />
         </div>
 

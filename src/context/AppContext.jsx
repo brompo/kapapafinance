@@ -34,7 +34,8 @@ export function AppProvider({ children }) {
 
   // Wrapper to reset category detail tab to "Adding" when a category is selected
   const handleSelectCategory = (cat) => {
-    if (cat) setShowAddForm(true);
+    // A category opened from a History link starts on its log, not the keypad.
+    if (cat) setShowAddForm(!cat.startOnLog);
     setSelectedCategory(cat);
   }
 

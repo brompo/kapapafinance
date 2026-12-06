@@ -534,7 +534,7 @@ export function FlowScreen() {
   // Opens the same transaction-entry screen Transactions uses, pre-dated to
   // whatever period Flow is currently viewing (see defaultTxnDateForPeriod)
   // rather than always defaulting to today.
-  const openCategorySpend = (type, name) => {
+  const openCategorySpend = (type, name, startOnLog = false) => {
     const listKey = type === 'collection' ? 'income' : type
     const list = categories?.[listKey] || []
     const i = Math.max(0, list.indexOf(name))
@@ -542,7 +542,8 @@ export function FlowScreen() {
       type,
       name,
       theme: `theme-${(i % 6) + THEME_BASE[type]}`,
-      initialDate: defaultTxnDateForPeriod(viewGranularity, statPeriod)
+      initialDate: defaultTxnDateForPeriod(viewGranularity, statPeriod),
+      ...(startOnLog && { startOnLog: true })
     })
   }
 
@@ -917,6 +918,7 @@ export function FlowScreen() {
         balance: b.balance, bf: b.broughtForward, spent: b.spentThisPeriod, dist: b.distributedThisPeriod, target: b.budget,
         loans: bucketLoanTotals(book?.transfers, 'allocation', b.name, accountTxns),
         onSpend: () => openCategorySpend('allocation', b.name),
+        onLog: () => openCategorySpend('allocation', b.name, true),
         onEdit: () => openEdit('allocation', b.name, 'budget', b.budget), editLabel: 'Edit target'
       }
     }
@@ -929,6 +931,7 @@ export function FlowScreen() {
         dist: p.fundsUpkeep ? p.redirectedToUpkeepThisPeriod : p.distributedThisPeriod, distLabel: p.fundsUpkeep ? 'Sent to Upkeep' : null,
         loans: bucketLoanTotals(book?.transfers, 'growth', p.name, accountTxns),
         onSpend: () => openCategorySpend('growth', p.name),
+        onLog: () => openCategorySpend('growth', p.name, true),
         onEdit: () => openEdit('growth', p.name, 'percent', p.percent), editLabel: 'Edit % and balance'
       }
     }
@@ -1219,19 +1222,19 @@ export function FlowScreen() {
           <div className="modalCard" onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span
-                onClick={bucketDetail.onSpend ? () => { const go = bucketDetail.onSpend; closeBucket(); go() } : undefined}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700, cursor: bucketDetail.onSpend ? 'pointer' : 'default' }}
+                onClick={bucketDetail.onLog ? () => { const go = bucketDetail.onLog; closeBucket(); go() } : undefined}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700, cursor: bucketDetail.onLog ? 'pointer' : 'default' }}
               >
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: bucketDetail.color }} />
                 {bucketDetail.title}
                 {bucketDetail.tag && <span style={{ fontSize: 11, fontWeight: 400, background: '#f1f5f9', color: '#64748b', padding: '1px 7px', borderRadius: 8 }}>{bucketDetail.tag}</span>}
-                {bucketDetail.onSpend && <span style={{ fontSize: 16, color: '#94a3b8', fontWeight: 400 }}>›</span>}
+                {bucketDetail.onLog && <span style={{ fontSize: 16, color: '#94a3b8', fontWeight: 400 }}>›</span>}
               </span>
               <button type="button" onClick={() => closeBucket()} style={{ background: 'none', border: 'none', fontSize: 16, cursor: 'pointer' }}>✕</button>
             </div>
             <div
-              onClick={bucketDetail.onSpend ? () => { const go = bucketDetail.onSpend; closeBucket(); go() } : undefined}
-              style={{ textAlign: 'center', margin: '14px 0 6px', cursor: bucketDetail.onSpend ? 'pointer' : 'default' }}
+              onClick={bucketDetail.onLog ? () => { const go = bucketDetail.onLog; closeBucket(); go() } : undefined}
+              style={{ textAlign: 'center', margin: '14px 0 6px', cursor: bucketDetail.onLog ? 'pointer' : 'default' }}
             >
               <div style={{ fontSize: 12, color: '#64748b' }}>Balance</div>
               <div style={{ fontSize: 28, fontWeight: 800, color: bucketDetail.balance == null ? '#94a3b8' : bucketDetail.balance < 0 ? '#ef4444' : '#1e293b' }}>
@@ -1258,7 +1261,7 @@ export function FlowScreen() {
                 <button className="btn" onClick={() => {
                   // Lifestyle and Growth buckets have a category page whose Activity tab is the log
                   // (spending, income sent here, bucket transfers). Upkeep and Unallocated don't, so they keep the History sheet.
-                  if (bucketSel?.kind === 'allocation' || bucketSel?.kind === 'growth') { const go = bucketDetail.onSpend; closeBucket(); go() }
+                  if (bucketDetail.onLog) { const go = bucketDetail.onLog; closeBucket(); go() }
                   else setShowBucketHistory(true)
                 }}>History</button>
                 {bucketDetail.onSpend && <button className="btn" onClick={() => { const go = bucketDetail.onSpend; closeBucket(); go() }}>Add spend</button>}

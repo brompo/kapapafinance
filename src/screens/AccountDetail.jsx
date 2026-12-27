@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
-import { fmtTZS, fmtCompact, calculateAssetMetrics, calculateSavingsMetrics, calculateBucketSpentYTD, todayISO } from "../money.js";
+import { fmtTZS, fmtCompact, calculateAssetMetrics, calculateSavingsMetrics, calculateBucketSpentYTD, computeAccruedForAccount, computeSubAccountBalance, todayISO } from "../money.js";
 import { accountHoldingResult } from "../utils/returns";
 import { findPairedEntry } from "../utils/pairedEntries";
 import { useAppContext } from "../context/AppContext";
@@ -167,25 +167,25 @@ export default function AccountDetail({
   const [paybackAmount, setPaybackAmount] = useState('');
   const [paybackAccountId, setPaybackAccountId] = useState('');
   const [paybackSubAccountId, setPaybackSubAccountId] = useState('');
-  const [paybackDate, setPaybackDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paybackDate, setPaybackDate] = useState(() => todayISO());
   const [paybackError, setPaybackError] = useState(false);
   const [targetSubId, setTargetSubId] = useState("");
-  const [transferDate, setTransferDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [adjustDate, setAdjustDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [transferDate, setTransferDate] = useState(() => todayISO());
+  const [adjustDate, setAdjustDate] = useState(() => todayISO());
   const [adjustFromAccountId, setAdjustFromAccountId] = useState('');
   const [adjustFromSubAccountId, setAdjustFromSubAccountId] = useState('');
   const [showCreditModal, setShowCreditModal] = useState(false);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditRate, setCreditRate] = useState("");
   const [creditType, setCreditType] = useState("simple");
-  const [receiveDate, setReceiveDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [interestStartDate, setInterestStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [receiveDate, setReceiveDate] = useState(() => todayISO());
+  const [interestStartDate, setInterestStartDate] = useState(() => todayISO());
   const [showPurchaseModal, setShowPurchaseModal] = useState(false);
   const [purchaseUnit, setPurchaseUnit] = useState("");
   const [purchaseQty, setPurchaseQty] = useState("");
   const [purchaseTotal, setPurchaseTotal] = useState("");
   const [purchaseFee, setPurchaseFee] = useState("");
-  const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [purchaseDate, setPurchaseDate] = useState(() => todayISO());
   const [purchaseFromAccountId, setPurchaseFromAccountId] = useState("");
   const [purchaseFromSubAccountId, setPurchaseFromSubAccountId] = useState("");
   const [showSaleModal, setShowSaleModal] = useState(false);
@@ -194,8 +194,8 @@ export default function AccountDetail({
   const [saleTotal, setSaleTotal] = useState("");
   const [showValuationModal, setShowValuationModal] = useState(false);
   const [valuationPrice, setValuationPrice] = useState("");
-  const [valuationDate, setValuationDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [saleDate, setSaleDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [valuationDate, setValuationDate] = useState(() => todayISO());
+  const [saleDate, setSaleDate] = useState(() => todayISO());
   const [saleToAccountId, setSaleToAccountId] = useState("");
   const [saleToSubId, setSaleToSubId] = useState("");
   const [saleNote, setSaleNote] = useState("");
@@ -223,15 +223,15 @@ export default function AccountDetail({
   const [editAccountType, setEditAccountType] = useState(account.accountType || '');
   const [editTxnAmount, setEditTxnAmount] = useState("");
   const [editTxnNote, setEditTxnNote] = useState("");
-  const [editTxnDate, setEditTxnDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [editTxnDate, setEditTxnDate] = useState(() => todayISO());
   const [editTxnAccountId, setEditTxnAccountId] = useState("");
   const [editTxnSubAccountId, setEditTxnSubAccountId] = useState(null);
   const [editOtherAccountId, setEditOtherAccountId] = useState("");
   const [editOtherSubAccountId, setEditOtherSubAccountId] = useState(null);
   const [editCreditRate, setEditCreditRate] = useState("");
   const [editCreditType, setEditCreditType] = useState("simple");
-  const [editReceiveDate, setEditReceiveDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [editInterestStartDate, setEditInterestStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [editReceiveDate, setEditReceiveDate] = useState(() => todayISO());
+  const [editInterestStartDate, setEditInterestStartDate] = useState(() => todayISO());
   const [showEditModal, setShowEditModal] = useState(false);
   const [editName, setEditName] = useState(account.name || "");
   const [editBalance, setEditBalance] = useState("");
@@ -255,9 +255,9 @@ export default function AccountDetail({
   const [selectedEntryIds, setSelectedEntryIds] = useState([]);
   const [showMarkDueFromModal, setShowMarkDueFromModal] = useState(false);
   const [markDueFromAccountId, setMarkDueFromAccountId] = useState('');
-  const [markDueFromDate, setMarkDueFromDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [markDueFromDate, setMarkDueFromDate] = useState(() => todayISO());
   const [settleGroup, setSettleGroup] = useState(null); // { accountId, entryIds, total }
-  const [settleDate, setSettleDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [settleDate, setSettleDate] = useState(() => todayISO());
   const isAnyModalOpen = !!(
     mode ||
     showAddPlanModal ||
@@ -319,7 +319,7 @@ export default function AccountDetail({
     setSelectedTxn(t);
     setEditTxnAmount(t.amount || "");
     setEditTxnNote(t.note || "");
-    setEditTxnDate(t.date || new Date().toISOString().slice(0, 10));
+    setEditTxnDate(t.date || todayISO());
     setEditTxnAccountId(t.accountId || "");
     setEditTxnSubAccountId(t.subAccountId || null);
     const other = findPairedEntry(t, accountTxns);
@@ -328,8 +328,8 @@ export default function AccountDetail({
     if (t.kind === "credit") {
       setEditCreditRate(t.creditRate || "");
       setEditCreditType(t.creditType || "simple");
-      setEditReceiveDate(t.receiveDate || t.date || new Date().toISOString().slice(0, 10));
-      setEditInterestStartDate(t.interestStartDate || t.date || new Date().toISOString().slice(0, 10));
+      setEditReceiveDate(t.receiveDate || t.date || todayISO());
+      setEditInterestStartDate(t.interestStartDate || t.date || todayISO());
     }
   }
 
@@ -380,11 +380,11 @@ export default function AccountDetail({
     if (!selectedTxn) return;
     setEditTxnAmount(String(selectedTxn.amount || ""));
     setEditTxnNote(selectedTxn.note || "");
-    setEditTxnDate(selectedTxn.date || new Date().toISOString().slice(0, 10));
+    setEditTxnDate(selectedTxn.date || todayISO());
     setEditCreditRate(String(selectedTxn.creditRate ?? ""));
     setEditCreditType(selectedTxn.creditType || "simple");
-    setEditReceiveDate(selectedTxn.receiveDate || selectedTxn.date || new Date().toISOString().slice(0, 10));
-    setEditInterestStartDate(selectedTxn.interestStartDate || selectedTxn.date || new Date().toISOString().slice(0, 10));
+    setEditReceiveDate(selectedTxn.receiveDate || selectedTxn.date || todayISO());
+    setEditInterestStartDate(selectedTxn.interestStartDate || selectedTxn.date || todayISO());
     setEditBucket(selectedTxn.bucket ? `${selectedTxn.bucket.type}::${selectedTxn.bucket.name}` : "");
   }, [selectedTxn]);
 
@@ -400,7 +400,7 @@ export default function AccountDetail({
       filtered = filtered.filter((t) => t.subAccountId === filterSubAccountId);
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayISO();
     if (activeTab === "future") {
       filtered = filtered.filter((t) => t.date > today);
     } else if (activeTab === "valuations") {
@@ -513,7 +513,7 @@ export default function AccountDetail({
     }
     setAmount("");
     setNote("");
-    setAdjustDate(new Date().toISOString().slice(0, 10));
+    setAdjustDate(todayISO());
     setAdjustFromAccountId('');
     setAdjustFromSubAccountId('');
     setMode(null);
@@ -566,7 +566,7 @@ export default function AccountDetail({
     setPurchaseQty("");
     setPurchaseTotal("");
     setPurchaseFee("");
-    setPurchaseDate(new Date().toISOString().slice(0, 10));
+    setPurchaseDate(todayISO());
     setPurchaseFromAccountId("");
     setPurchaseFromSubAccountId("");
     setShowPurchaseModal(false);
@@ -674,7 +674,7 @@ export default function AccountDetail({
     await onAddAccountTxn(batch);
     setSaleQty("");
     setSaleTotal("");
-    setSaleDate(new Date().toISOString().slice(0, 10));
+    setSaleDate(todayISO());
     setSaleToAccountId("");
     setSaleToSubId("");
     setSaleNote("");
@@ -844,7 +844,7 @@ export default function AccountDetail({
 
   function handleEdit() {
     setEditName(account.name);
-    setEditBalance(account.balance || 0);
+    setEditBalance(currentBalance);
     setEditGroupId(account.groupId);
     setEditAccountType(account.accountType || '');
     setEditError("");
@@ -860,76 +860,26 @@ export default function AccountDetail({
     const newGroup = editGroupId ? groups.find(g => g.id === editGroupId) : null;
     const type = editAccountType || newGroup?.type || currentGroup?.type || account.groupType || "debit";
 
+    // Debit and Loan balances can be corrected here. Only the difference is recorded.
+    const canCorrect = type === 'debit' || type === 'loan';
+    const difference = canCorrect ? Number(editBalance || 0) - currentBalance : 0;
+
     await onUpsertAccount?.({
       ...account,
       name,
       groupId: editGroupId || account.groupId,
       groupType: type,
       accountType: editAccountType || undefined,
-    });
-
-    // Balance update logic for Debit and Loan accounts
-    if (type === 'debit' || type === 'loan') {
-      const oldBal = Number(account.balance || 0);
-      const newBal = Number(editBalance || 0);
-      const delta = newBal - oldBal;
-
-      if (Math.abs(delta) > 0.01) {
-        await onAddAccountTxn?.({
-          accountId: account.id,
-          amount: Math.abs(delta),
-          direction: delta > 0 ? 'in' : 'out',
-          kind: 'adjust',
-          note: 'Balance correction',
-          date: new Date().toISOString().slice(0, 10)
-        });
-      }
-    }
+    }, Math.abs(difference) > 0.01 ? difference : 0);
 
     setShowEditModal(false);
-    onToast?.("Account updated.");
-  }
-
-  function daysBetween(a, b) {
-    const start = new Date(a);
-    const end = new Date(b);
-    const ms = Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
-      Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
-    return Math.max(0, Math.floor(ms / 86400000));
-  }
-
-  function monthsBetween(a, b) {
-    const start = new Date(a);
-    const end = new Date(b);
-    let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-    if (end.getDate() < start.getDate()) months -= 1;
-    return Math.max(0, months);
   }
 
   function computeCreditSummary() {
-    const creditEntries = accountTxns.filter((t) => t.accountId === account.id && t.kind === "credit");
-    const principal = creditEntries.reduce((s, t) => s + Number(t.amount || 0), 0);
-    const today = new Date().toISOString().slice(0, 10);
-    let accrued = 0;
-    creditEntries.forEach((t) => {
-      const rate = Number(t.creditRate || 0) / 100;
-      if (!rate || !t.interestStartDate || t.creditType === "none") return;
-      const start = t.interestStartDate;
-      if (t.creditType === "compound") {
-        const months = monthsBetween(start, today);
-        const monthlyRate = rate / 12;
-        const compounded = Number(t.amount || 0) * Math.pow(1 + monthlyRate, months);
-        const monthStart = new Date(start);
-        monthStart.setMonth(monthStart.getMonth() + months);
-        const remDays = daysBetween(monthStart.toISOString().slice(0, 10), today);
-        const dailyRate = rate / 365;
-        accrued += compounded * dailyRate * remDays + (compounded - Number(t.amount || 0));
-      } else {
-        const days = daysBetween(start, today);
-        accrued += Number(t.amount || 0) * rate * (days / 365);
-      }
-    });
-    return { principal, accrued };
+    const principal = accountTxns
+      .filter((t) => t.accountId === account.id && t.kind === "credit")
+      .reduce((s, t) => s + Number(t.amount || 0), 0);
+    return { principal, accrued: computeAccruedForAccount(account, accountTxns) };
   }
 
   function computeAssetSummary() {
@@ -1100,11 +1050,14 @@ export default function AccountDetail({
     const trimmed = name.trim();
     if (!trimmed) return;
     const subs = Array.isArray(account.subAccounts) ? account.subAccounts : [];
+    // From now on the sub-accounts hold the money, so what is already here moves into one.
+    const existing = subs.length ? 0 : effectiveType === 'credit' ? Number(account.balance || 0) : getAccountBalance(account, 'projected', true);
     const nextSubs = [
       ...subs,
+      ...(existing ? [{ id: crypto.randomUUID(), name: 'Unallocated', balance: existing, isUnallocated: true }] : []),
       { id: crypto.randomUUID(), name: trimmed, balance: 0 },
     ];
-    onUpsertAccount({ ...account, subAccounts: nextSubs });
+    onUpsertAccount({ ...account, ...(existing && { balance: 0 }), subAccounts: nextSubs });
     if (!subAccountId) setSubAccountId(nextSubs[0].id);
   }
 
@@ -1113,13 +1066,12 @@ export default function AccountDetail({
     if (!name) return
     const amt = Number(newBucketAmount || 0)
     const subs = Array.isArray(account.subAccounts) ? account.subAccounts : []
-    const currentBalance = getAccountBalance(account, 'current', true)
 
     if (subs.length === 0) {
       const unallocId = crypto.randomUUID()
       const newBucketId = crypto.randomUUID()
       const nextSubs = [
-        { id: unallocId, name: 'Unallocated', balance: currentBalance - amt, isUnallocated: true },
+        { id: unallocId, name: 'Unallocated', balance: getAccountBalance(account, 'projected', true) - amt, isUnallocated: true },
         { id: newBucketId, name, balance: amt },
       ]
       onUpsertAccount({ ...account, balance: 0, subAccounts: nextSubs })
@@ -1322,6 +1274,7 @@ export default function AccountDetail({
                 {Array.isArray(account.subAccounts) && account.subAccounts.length > 0 ? (
                   <div className="list">
                     {account.subAccounts
+                      .map((s) => ({ ...s, balance: computeSubAccountBalance(account, s, accountTxns) }))
                       .map((s) => {
                         const spentYTD = effectiveType === 'debit' ? calculateBucketSpentYTD(s.id, accountTxns) : 0
                         return (
@@ -1942,7 +1895,7 @@ export default function AccountDetail({
         {
           selectedTxn && (
             <div className="modalBackdrop" onClick={() => setSelectedTxn(null)}>
-              <div className="modalCard" onClick={(e) => e.stopPropagation()} style={{ maxHeight: 'calc(100% - 100px)', overflowY: 'auto', marginBottom: 80 }}>
+              <div className="modalCard" onClick={(e) => e.stopPropagation()}>
                 <div className="modalTitle" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>{selectedTxn.kind === "credit" ? (effectiveType === 'loan' ? "Edit Loan" : "Edit Credit") : otherSide && selectedTxn.kind === 'txn' && otherSide.kind === 'txn' ? "Transfer" : "Transaction"}</span>
                   <button className="iconBtn" type="button" onClick={() => setSelectedTxn(null)} style={{ fontSize: 18 }}>✕</button>
@@ -2071,7 +2024,7 @@ export default function AccountDetail({
                           setPaybackAmount(String(Number(t.amount || 0) - alreadyPaid))
                           setPaybackAccountId('')
                           setPaybackSubAccountId('')
-                          setPaybackDate(new Date().toISOString().slice(0, 10))
+                          setPaybackDate(todayISO())
                           setPaybackError(false)
                           setSelectedTxn(null)
                           setShowPaybackModal(true)
@@ -2107,15 +2060,15 @@ export default function AccountDetail({
             return Number(t.amount || 0) - alreadyPaid > 0;
           });
           const subAccountsWithBalance = (Array.isArray(account.subAccounts) ? account.subAccounts : [])
-            .map(s => ({ ...s, balance: getAccountBalance({ ...account, subAccounts: [], id: s.id, balance: s.balance }) }))
+            .map(s => ({ ...s, balance: computeSubAccountBalance(account, s, accountTxns) }))
             .filter(s => Number(s.balance || 0) > 0);
           const hasAnything = outstanding.length > 0 || subAccountsWithBalance.length > 0;
           const openPayback = (txn) => {
             setPaybackTxn(txn);
-            setPaybackAmount(String(txn.amount));
+            setPaybackAmount(String(Number(txn.amount || 0) - (txn.paidBack || []).reduce((s, r) => s + Number(r.amount || 0), 0)));
             setPaybackAccountId('');
             setPaybackSubAccountId('');
-            setPaybackDate(new Date().toISOString().slice(0, 10));
+            setPaybackDate(todayISO());
             setPaybackError(false);
             setShowPaybackPickerModal(false);
             setShowPaybackModal(true);
@@ -2139,7 +2092,7 @@ export default function AccountDetail({
                             key={t.id}
                             className="accHistoryRow"
                             style={{ cursor: 'pointer', borderRadius: 10, padding: '10px 12px', marginBottom: 6, background: '#f5f5f5' }}
-                            onClick={() => openPayback({ ...t, amount: remaining })}
+                            onClick={() => openPayback(t)}
                           >
                             <div className="accHistoryInfo">
                               <div className="accHistoryTitleRow"><span>{t.note || 'Loan'}</span></div>
@@ -2286,7 +2239,6 @@ export default function AccountDetail({
                         const alreadyPaid = (paybackTxn.paidBack || []).reduce((s, r) => s + Number(r.amount || 0), 0)
                         const remaining = Number(paybackTxn.amount || 0) - alreadyPaid
                         if (amt > remaining) { onToast?.(`Cannot pay back more than ${fmtTZS(remaining)}.`); return }
-                        const updatedPaidBack = [...(paybackTxn.paidBack || []), { amount: amt, date: paybackDate }]
                         await onPayCreditBack({
                           creditAccountId: account.id,
                           creditSubAccountId: paybackTxn.subAccountId || null,
@@ -2295,13 +2247,12 @@ export default function AccountDetail({
                           amount: amt,
                           note: `Payback: ${paybackTxn.note || 'Credit'}`,
                           date: paybackDate,
-                          patchTxn: { id: paybackTxn.id, fields: { paidBack: updatedPaidBack } }
+                          paybackOf: paybackTxn.id
                         })
                       } else {
                         const alreadyPaid = (paybackTxn.paidBack || []).reduce((s, r) => s + Number(r.amount || 0), 0)
                         const remaining = Number(paybackTxn.amount || 0) - alreadyPaid
                         if (amt > remaining) { onToast?.(`Cannot pay back more than ${fmtTZS(remaining)}.`); return }
-                        const updatedPaidBack = [...(paybackTxn.paidBack || []), { amount: amt, date: paybackDate }]
                         await onTransferAccount({
                           fromId: account.id,
                           toId: paybackAccountId,
@@ -2311,7 +2262,7 @@ export default function AccountDetail({
                           toSubAccountId: paybackSubAccountId || null,
                           date: paybackDate,
                           bucketRestore: paybackTxn.bucket || null,
-                          patchTxn: { id: paybackTxn.id, fields: { paidBack: updatedPaidBack } }
+                          paybackOf: paybackTxn.id
                         })
                       }
 
@@ -2652,7 +2603,7 @@ export default function AccountDetail({
               >
                 Future
                 {(() => {
-                  const today = new Date().toISOString().slice(0, 10);
+                  const today = todayISO();
                   const count = accountTxns.filter(t => t.accountId === account.id && t.date > today).length;
                   return count > 0 ? <span className="accTabBadge">{count}</span> : null;
                 })()}
@@ -2708,7 +2659,7 @@ export default function AccountDetail({
                           style={{ width: '100%' }}
                           onClick={() => {
                             setSettleGroup(group);
-                            setSettleDate(new Date().toISOString().slice(0, 10));
+                            setSettleDate(todayISO());
                           }}
                         >
                           Settle {fmtTZS(group.total)} from {sourceAcct?.name || 'account'}
@@ -2792,7 +2743,7 @@ export default function AccountDetail({
                           }
                         }
 
-                        const isFuture = t.date > new Date().toISOString().slice(0, 10);
+                        const isFuture = t.date > todayISO();
                         const eligible = isDueFromEligible(t);
                         const isSelected = selectedEntryIds.includes(t.id);
                         const rowClick = () => {

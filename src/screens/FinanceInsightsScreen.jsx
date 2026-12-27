@@ -4,7 +4,7 @@ import {
   CartesianGrid, Tooltip, ReferenceLine
 } from 'recharts'
 import { useAppContext } from '../context/AppContext'
-import { fmtTZS, fmtCompact, todayISO, calculateAssetMetrics, monthsBetween, daysBetween } from '../money'
+import { fmtTZS, fmtCompact, todayISO, calculateAssetMetrics, computeAccountBalance, addDays, addMonths } from '../money'
 import { TransactionDetail } from '../components/TransactionDetail'
 import { collectionStatus } from '../utils/pipeline'
 
@@ -21,7 +21,7 @@ export function FinanceInsightsScreen() {
   const {
     groups, accounts, accountTxns, txns, clients,
     expenseCats, incomeCats, categories, categoryMeta, settings, show, updateTxn, delTxn,
-    addReimbursement
+    addReimbursement, setTab, setFocusAccountId
   } = useAppContext()
 
   const cosCats = useMemo(() => new Set(categories?.cos || []), [categories])
@@ -34,7 +34,7 @@ export function FinanceInsightsScreen() {
 
   const [txnsMainTab, setTxnsMainTab] = useState('activity') 
   const [viewGranularity, setViewGranularity] = useState('year') 
-  const [statPeriod, setStatPeriod] = useState(() => new Date().toISOString().slice(0, 4))
+  const [statPeriod, setStatPeriod] = useState(() => todayISO().slice(0, 4))
   const [insightTab, setInsightTab] = useState('cashflow')
   const [monthlyViewMode, setMonthlyViewMode] = useState('actual')
   const [infoModal, setInfoModal] = useState(null)
@@ -53,6 +53,12 @@ export function FinanceInsightsScreen() {
   const [reimburseDate, setReimburseDate] = useState(todayISO())
   const [reimburseError, setReimburseError] = useState(false)
   
+  // Entries that belong to an account alone are opened, and edited, on that account.
+  const openAccountOf = (entry) => {
+    setFocusAccountId(entry.accountId)
+    setTab('accounts')
+  }
+
   // Clear amount when opening modal but keep the default in state
   const handleOpenReimburse = (t) => {
     const alreadyReimbursed = (t.reimbursedBy || []).reduce((s, r) => s + Number(r.amount || 0), 0)
@@ -70,80 +76,13 @@ export function FinanceInsightsScreen() {
   function shiftPeriod(delta) {
     if (viewGranularity === 'year') setStatPeriod(String(statYear + delta))
     else if (viewGranularity === 'month') {
-      const d = new Date(statPeriod + '-01'); d.setMonth(d.getMonth() + delta)
-      setStatPeriod(d.toISOString().slice(0, 7))
+      setStatPeriod(addMonths(`${statPeriod}-01`, delta).slice(0, 7))
     } else {
-      const d = new Date(statPeriod); d.setDate(d.getDate() + (delta * 7))
-      setStatPeriod(d.toISOString().slice(0, 10))
+      setStatPeriod(addDays(statPeriod, delta * 7))
     }
   }
 
-  function computeAccruedForAccount(account, balanceType = 'current') {
-    const creditEntries = accountTxns.filter((t) => t.accountId === account.id && t.kind === "credit");
-    const today = new Date().toISOString().slice(0, 10);
-    let accrued = 0;
-    creditEntries.forEach((t) => {
-      if (balanceType === 'current' && t.date > today) return;
-      const rate = Number(t.creditRate || 0) / 100;
-      if (!rate || !t.interestStartDate) return;
-      const start = t.interestStartDate;
-      if (t.creditType === "compound") {
-        const months = monthsBetween(start, today);
-        const monthlyRate = rate / 12;
-        const compounded = Number(t.amount || 0) * Math.pow(1 + monthlyRate, months);
-        const monthStart = new Date(start);
-        monthStart.setMonth(monthStart.getMonth() + months);
-        const remDays = daysBetween(monthStart.toISOString().slice(0, 10), today);
-        const dailyRate = rate / 365;
-        accrued += compounded * dailyRate * remDays + (compounded - Number(t.amount || 0));
-      } else {
-        const days = daysBetween(start, today);
-        accrued += Number(t.amount || 0) * rate * (days / 365);
-      }
-    });
-    return accrued;
-  }
-
-  function getAccountBalance(account, balanceType = 'current') {
-    const today = new Date().toISOString().slice(0, 10);
-    const subs = Array.isArray(account.subAccounts) ? account.subAccounts : [];
-    const getBaseBalance = (acc) => {
-      let b = Number(acc.balance || 0);
-      if (balanceType === 'current') {
-        const futureTxns = accountTxns.filter(t => t.accountId === acc.id && t.date > today);
-        futureTxns.forEach(t => {
-          const amt = Number(t.amount || 0);
-          if (t.direction === 'out') b += amt;
-          else if (t.direction === 'in') b -= amt;
-        });
-      }
-      return b;
-    };
-    const base = subs.length > 0
-      ? subs.reduce((s, sub) => s + getBaseBalance(sub), 0)
-      : getBaseBalance(account);
-
-    const groupType = account.accountType || groupById.get(account.groupId)?.type;
-    if (groupType === "credit") return base + computeAccruedForAccount(account, balanceType);
-    if (groupType === "asset") {
-      if (subs.length > 0) return base;
-      let cleanBase = 0;
-      const txnsList = accountTxns.filter(t => t.accountId === account.id);
-      for (const t of txnsList) {
-        if (t.kind === 'valuation') continue;
-        if (balanceType === 'current' && t.date > today) continue;
-        const amt = Number(t.amount || 0);
-        if (t.direction === 'in') cleanBase += amt;
-        if (t.direction === 'out') cleanBase -= amt;
-      }
-      const info = calculateAssetMetrics(account, accountTxns, groupType, balanceType === 'current' ? today : null);
-      if (info.hasData) {
-        const uninvestedCash = cleanBase - (info.costBasis || 0) + (info.realizedGain || 0);
-        return (info.value || 0) + uninvestedCash;
-      }
-    }
-    return base;
-  }
+  const getAccountBalance = (account) => computeAccountBalance(account, accountTxns, groups || [])
 
   const totals = useMemo(() => {
     let assets = 0, liabilities = 0, capitalDeployed = 0, invested = 0, loanBook = 0, liquidCash = 0;
@@ -164,8 +103,7 @@ export function FinanceInsightsScreen() {
         else sharesCapital += (info.costBasis || 0);
       } else { assets += val; liquidCash += val; capitalDeployed += val; invested += val; }
     }
-    const now = new Date(), threeMonthsAgo = new Date(); threeMonthsAgo.setMonth(now.getMonth() - 3);
-    const iso3m = threeMonthsAgo.toISOString().slice(0, 10);
+    const iso3m = addMonths(todayISO(), -3);
     const recentTxns = txns.filter(t => t.date >= iso3m);
     let inc3m = 0, exp3m = 0;
     recentTxns.forEach(t => { if (isIncomeType(t)) inc3m += incomeAmt(t); else if (t.type === 'expense' || t.type === 'cos' || t.type === 'opps') exp3m += Number(t.amount || 0); });
@@ -458,7 +396,7 @@ export function FinanceInsightsScreen() {
             {/* List Items */}
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               {data.items.map((t, i) => (
-                <div key={t.id} onClick={() => setSelectedTxn(t)} style={{ 
+                <div key={t.id} onClick={() => txns.includes(t.raw) ? setSelectedTxn(t.raw) : openAccountOf(t.raw)} style={{ 
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                   padding: '10px 16px', borderBottom: i === data.items.length - 1 ? 'none' : '1px solid #f8fafc',
                   cursor: 'pointer',
@@ -569,7 +507,11 @@ export function FinanceInsightsScreen() {
                 <div
                   key={i}
                   style={{ display: 'flex', justifyContent: 'space-between', padding: '16px 20px', borderBottom: i === list.length-1 ? 'none' : '1px solid #f8fafc', cursor: 'pointer' }}
-                  onClick={() => { if (t.source === 'ledger') setSelectedTxn({ raw: t }); setBreakdownModal(null); }}
+                  onClick={() => {
+                    setBreakdownModal(null)
+                    if (t.source === 'ledger') setSelectedTxn(txns.find(x => x.id === t.id))
+                    else openAccountOf(t)
+                  }}
                 >
                   <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
                     <div style={{ width: 40, height: 40, borderRadius: 10, background: st.bg, color: st.fg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12 }}>
@@ -594,18 +536,26 @@ export function FinanceInsightsScreen() {
 
   if (selectedTxn) {
     return <TransactionDetail
-      txn={selectedTxn.raw}
+      txn={{ ...selectedTxn, id: `txn-${selectedTxn.id}`, kind: 'txn', raw: selectedTxn }}
       onClose={() => setSelectedTxn(null)}
-      onSave={updateTxn}
-      onDelete={delTxn}
+      onSave={(next, pendingClient) => updateTxn(selectedTxn, next, pendingClient)}
+      onDelete={() => {
+        delTxn(selectedTxn.id)
+        setSelectedTxn(null)
+      }}
       accounts={accounts}
       expenseCats={expenseCats}
       incomeCats={incomeCats}
+      cosCats={categories.cos}
+      oppsCats={categories.opps}
+      allocationCats={categories.allocation}
+      growthCats={categories.growth}
+      categoryMeta={categoryMeta}
       clients={clients}
       settings={settings}
       show={show}
       onReimburse={selectedTxn.type === 'expense' ? () => {
-        handleOpenReimburse(selectedTxn.raw)
+        handleOpenReimburse(selectedTxn)
         setSelectedTxn(null)
       } : null}
     />
@@ -651,8 +601,8 @@ export function FinanceInsightsScreen() {
                         // Adjust statPeriod to current date for that granularity
                         const now = new Date()
                         if (low === 'year') setStatPeriod(String(now.getFullYear()))
-                        else if (low === 'month') setStatPeriod(now.toISOString().slice(0,7))
-                        else setStatPeriod(now.toISOString().slice(0,10))
+                        else if (low === 'month') setStatPeriod(todayISO().slice(0, 7))
+                        else setStatPeriod(todayISO())
                       }}
                       style={{ 
                         display: 'block', width: '100%', padding: '10px 12px', border: 'none', 

@@ -1,9 +1,27 @@
 export const CHANGELOG = [
     {
-        version: "4.3.18",
+        version: "4.4.0",
         date: "2026-12-27",
         changes: [
-            'Tapping a transfer in an account now shows both the From and To accounts, and you can change either one. Changing the amount or date of a transfer, loan or payback now updates both accounts; before, only the account you were in changed.',
+            'Backups work again. Export JSON saves a file, and Import JSON shows you what is in a backup before it replaces your data.',
+            'Google Drive backup can be connected again. Google asks you to sign in again after an hour, so tap Backup Now whenever you want a new copy.',
+            'PIN lock can be turned on, and your existing data is kept.',
+            'Tapping a transfer in an account now shows both the From and To accounts, and you can change either one. Changing the amount or date of a transfer, loan or payback now updates both accounts.',
+            'Changing or deleting a Family or Transaction entry from an account now updates it on its own page and in its bucket too.',
+            'Accounts split into sub-accounts now show the right balance for past months, and edits stay in the right sub-account.',
+            'A reimbursement now returns the money to the bucket it was spent from.',
+            'Deleting a payback means that part of the loan is owed again, and you can pay back the full amount left on a loan.',
+            'Deleting an asset sale also takes the sale money back out of the account that received it. Buying and selling on the same day gives the right profit.',
+            'Interest stops on the part of a loan or credit that has been paid back.',
+            'Merging accounts keeps the money held in sub-accounts.',
+            'Renaming a bucket or category keeps everything linked to it.',
+            'Editing and deleting from Insights now works.',
+            'Changing the name and balance of an account together saves both.',
+            'Require Account now applies when adding a transaction, and an invalid amount no longer clears what you typed.',
+            'Monthly repeats that start on the 29th, 30th or 31st no longer skip short months.',
+            'Dates are right between midnight and 3 AM.',
+            'A category log can show all its entries, and the bottom menu no longer covers buttons on pop-ups.',
+            'The Load Demo Data button is gone.',
         ]
     },
     {

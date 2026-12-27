@@ -1,24 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { fmtTZS, fmtCompact, calculateAssetMetrics, calculateSavingsMetrics, computeAccountBalance, calculateBucketSpentYTD } from "../money.js";
+import { fmtTZS, fmtCompact, calculateAssetMetrics, calculateSavingsMetrics, computeAccountBalance, computeSubAccountBalance, calculateBucketSpentYTD, addMonths, todayISO } from "../money.js";
 import AccountDetail from "./AccountDetail";
-
-function daysBetween(a, b) {
-  const start = new Date(a);
-  const end = new Date(b);
-  const ms = Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
-    Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
-  return Math.max(0, Math.floor(ms / 86400000));
-}
-
-function monthsBetween(a, b) {
-  const start = new Date(a);
-  const end = new Date(b);
-  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-  if (end.getDate() < start.getDate()) months -= 1;
-  return Math.max(0, months);
-}
-
-
 
 export default function Accounts({
   accounts,
@@ -295,9 +277,7 @@ export default function Accounts({
     // --- Capital Coverage Metrics ---
     // 1. Monthly Return (Avg last 3 months)
     const now = new Date();
-    const threeMonthsAgo = new Date();
-    threeMonthsAgo.setMonth(now.getMonth() - 3);
-    const iso3m = threeMonthsAgo.toISOString().slice(0, 10);
+    const iso3m = addMonths(todayISO(), -3);
 
     // Ledger income/expense
     const recentTxns = txns.filter(t => t.date >= iso3m);
@@ -619,14 +599,6 @@ export default function Accounts({
 
   function toggleAccountExpand(id) {
     setExpandedAccounts((prev) => ({ ...prev, [id]: !prev[id] }));
-  }
-
-
-
-
-
-  function toggleExpand(txnId) {
-    setExpanded((prev) => ({ ...prev, [txnId]: !prev[txnId] }));
   }
 
   const selected = visibleAccounts.find((a) => a.id === selectedId);
@@ -1082,7 +1054,8 @@ function Section({
               );
 
 
-              const subs = Array.isArray(a.subAccounts) ? a.subAccounts : [];
+              const subs = (Array.isArray(a.subAccounts) ? a.subAccounts : [])
+                .map(s => ({ ...s, balance: computeSubAccountBalance(a, s, accountTxns) }));
               const isDebitAccount = (a.accountType || group.type) === 'debit';
               const visibleSubs = isDebitAccount
                 ? subs.filter(s => Number(s.balance || 0) !== 0)
@@ -1120,12 +1093,3 @@ function Section({
 }
 
 // Helpers
-
-
-function todayISO() {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { useAppContext } from '../context/AppContext'
-import { fmtTZS, todayISO, uid, computeAccountBalance } from '../money'
+import { fmtTZS, addMonths, todayISO, uid, computeAccountBalance } from '../money'
 import { computeIncome } from '../utils/pipeline'
 import { computeEnvelopeSummary } from '../utils/envelopes'
 import { planOpeningHeldIn, describeOpeningHeldIn } from '../utils/openingHeldIn'
@@ -603,16 +603,14 @@ export function FlowScreen() {
   // uses) — Year and Month only, since the underlying cascade is computed per
   // calendar month and a weekly view wouldn't have anything meaningful to show.
   const [viewGranularity, setViewGranularity] = useState('month')
-  const [statPeriod, setStatPeriod] = useState(() => new Date().toISOString().slice(0, 7))
+  const [statPeriod, setStatPeriod] = useState(() => todayISO().slice(0, 7))
   const [showGranularityMenu, setShowGranularityMenu] = useState(false)
 
   const shiftPeriod = (delta) => {
     if (viewGranularity === 'year') {
       setStatPeriod(String(Number(statPeriod) + delta))
     } else {
-      const d = new Date(statPeriod + '-01')
-      d.setMonth(d.getMonth() + delta)
-      setStatPeriod(d.toISOString().slice(0, 7))
+      setStatPeriod(addMonths(`${statPeriod}-01`, delta).slice(0, 7))
     }
   }
 
@@ -1028,7 +1026,7 @@ export function FlowScreen() {
                       setViewGranularity(low)
                       setShowGranularityMenu(false)
                       const now = new Date()
-                      setStatPeriod(low === 'year' ? String(now.getFullYear()) : now.toISOString().slice(0, 7))
+                      setStatPeriod(low === 'year' ? String(now.getFullYear()) : todayISO().slice(0, 7))
                     }}
                     style={{
                       display: 'block', width: '100%', padding: '10px 12px', border: 'none',
@@ -1305,7 +1303,7 @@ export function FlowScreen() {
 
       {bucketHistory && bucketDetail && (
         <div className="modalBackdrop" onClick={() => setShowBucketHistory(false)}>
-          <div className="modalCard" onClick={e => e.stopPropagation()} style={{ maxHeight: '85vh', overflowY: 'auto' }}>
+          <div className="modalCard" onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700 }}>
                 <span style={{ width: 8, height: 8, borderRadius: 4, background: bucketDetail.color }} />
@@ -1390,7 +1388,7 @@ export function FlowScreen() {
 
       {showAccountPicker && (
         <div className="modalBackdrop" onClick={() => setShowAccountPicker(false)}>
-          <div className="modalCard" onClick={e => e.stopPropagation()} style={{ maxHeight: '85vh', overflowY: 'auto' }}>
+          <div className="modalCard" onClick={e => e.stopPropagation()}>
             <div className="modalTitle">Accounts holding family money</div>
             {moneyPosition.eligible.map(a => (
               <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', cursor: 'pointer' }}>
@@ -1573,7 +1571,7 @@ export function FlowScreen() {
 
       {showIncomeList && (
         <div className="modalBackdrop" onClick={() => { setShowIncomeList(false); setSelectedIncomeTxn(null) }}>
-          <div className="modalCard" onClick={e => e.stopPropagation()} style={{ maxHeight: '85vh', overflowY: 'auto' }}>
+          <div className="modalCard" onClick={e => e.stopPropagation()}>
             {selectedIncomeTxn ? (
               <TransactionDetail
                 txn={selectedIncomeTxn}
@@ -1586,7 +1584,7 @@ export function FlowScreen() {
                 show={show}
                 categoryMeta={categoryMeta}
                 clients={clients}
-                onSave={(next) => { updateTxn(selectedIncomeTxn.raw, next); setSelectedIncomeTxn(null) }}
+                onSave={(next, pendingClient) => { updateTxn(selectedIncomeTxn.raw, next, pendingClient); setSelectedIncomeTxn(null) }}
                 onClose={() => setSelectedIncomeTxn(null)}
                 onDelete={() => { delTxn(selectedIncomeTxn.raw.id); setSelectedIncomeTxn(null) }}
               />

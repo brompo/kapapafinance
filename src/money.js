@@ -22,20 +22,15 @@ export function fmtTZS(amount) {
   }
 }
 
+// Whole days and months between two dates like 2026-12-27.
 export function daysBetween(a, b) {
-  const start = new Date(a);
-  const end = new Date(b);
-  const ms = Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
-    Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
-  return Math.max(0, Math.floor(ms / 86400000));
+  return Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 86400000));
 }
 
 export function monthsBetween(a, b) {
-  const start = new Date(a);
-  const end = new Date(b);
-  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-  if (end.getDate() < start.getDate()) months -= 1;
-  return Math.max(0, months);
+  const [y1, m1, d1] = a.split('-').map(Number);
+  const [y2, m2, d2] = b.split('-').map(Number);
+  return Math.max(0, (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0));
 }
 
 export function monthKey(dStr) {
@@ -46,12 +41,29 @@ export function monthKey(dStr) {
   return `${y}-${m}`
 }
 
-export function todayISO() {
-  const d = new Date()
+// The date on this device's calendar. toISOString() would give the date in London,
+// which is still yesterday here until 3 AM.
+export function toISODate(d) {
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+}
+
+export function todayISO() {
+  return toISODate(new Date())
+}
+
+export function addDays(dateStr, days) {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  return toISODate(new Date(y, m - 1, d + days))
+}
+
+// Same day in another month, or that month's last day when it's shorter (31 Jan to 28 Feb).
+export function addMonths(dateStr, months) {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const lastDay = new Date(y, m + months, 0).getDate()
+  return toISODate(new Date(y, m - 1 + months, Math.min(d, lastDay)))
 }
 
 export function fmtCompact(amount) {
@@ -63,6 +75,27 @@ export function fmtCompact(amount) {
     return (n / 1_000_000).toFixed(1) + 'M';
   }
   return fmtTZS(amount);
+}
+
+// Oldest first. Entries are stored newest first, so on the same day the one saved
+// first comes first. A sale of more than is held waits for that day's purchases,
+// which were saved after it.
+function inTradeOrder(txns) {
+  const waiting = [...txns].reverse().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const ordered = [];
+  let held = 0;
+  while (waiting.length) {
+    let next = 0;
+    if (waiting[0].kind === "sale" && Number(waiting[0].quantity || 0) > held) {
+      const purchase = waiting.findIndex(t => t.date === waiting[0].date && t.kind === "purchase");
+      if (purchase > 0) next = purchase;
+    }
+    const [t] = waiting.splice(next, 1);
+    if (t.kind === "purchase") held += Number(t.quantity || 0);
+    else if (t.kind === "sale") held -= Number(t.quantity || 0);
+    ordered.push(t);
+  }
+  return ordered;
 }
 
 /**
@@ -88,7 +121,7 @@ export function calculateAssetMetrics(account, accountTxns, groupType, dateLimit
     .sort((a, b) => (a.date < b.date ? 1 : -1));
 
   // Calculate Weighted Average Cost and Uninvested Cash
-  const sortedTxns = txns.sort((a, b) => (a.date > b.date ? 1 : -1));
+  const sortedTxns = inTradeOrder(txns);
   let runningQty = 0;
   let runningCost = 0;
   let totalRealizedGain = 0;
@@ -198,30 +231,56 @@ export function calculateSavingsMetrics(account, accountTxns, allAccounts, actua
   };
 }
 
-export function computeAccruedForAccount(account, accountTxns, balanceType = 'current') {
-  const creditEntries = accountTxns.filter((t) => t.accountId === account.id && t.kind === "credit");
-  const today = new Date().toISOString().slice(0, 10);
-  let accrued = 0;
-  creditEntries.forEach((t) => {
-    if (balanceType === 'current' && t.date > today) return;
-    const rate = Number(t.creditRate || 0) / 100;
-    if (!rate || !t.interestStartDate || t.creditType === "none") return;
-    const start = t.interestStartDate;
-    if (t.creditType === "compound") {
-      const months = monthsBetween(start, today);
-      const monthlyRate = rate / 12;
-      const compounded = Number(t.amount || 0) * Math.pow(1 + monthlyRate, months);
-      const monthStart = new Date(start);
-      monthStart.setMonth(monthStart.getMonth() + months);
-      const remDays = daysBetween(monthStart.toISOString().slice(0, 10), today);
-      const dailyRate = rate / 365;
-      accrued += compounded * dailyRate * remDays + (compounded - Number(t.amount || 0));
-    } else {
-      const days = daysBetween(start, today);
-      accrued += Number(t.amount || 0) * rate * (days / 365);
-    }
-  });
-  return accrued;
+// Interest on 1 shilling owed from one date to another, at a yearly `rate` (0.12 = 12%).
+function interestPerUnit(type, rate, from, to) {
+  if (to <= from) return 0;
+  if (type !== "compound") return rate * (daysBetween(from, to) / 365);
+  const months = monthsBetween(from, to);
+  const compounded = Math.pow(1 + rate / 12, months);
+  return compounded * (1 + (rate / 365) * daysBetween(addMonths(from, months), to)) - 1;
+}
+
+// Interest on one loan or credit up to `asOf`. A payback stops earning interest from
+// the day it was made, and nothing more is added once it is all paid back.
+export function accruedInterest(entry, asOf = todayISO()) {
+  const rate = Number(entry.creditRate || 0) / 100;
+  const start = entry.interestStartDate;
+  if (!rate || !start || entry.creditType === "none") return 0;
+
+  const paybacks = (entry.paidBack || [])
+    .filter(p => p.date && p.date <= asOf)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  let owed = Number(entry.amount || 0);
+  let end = asOf;
+  for (const p of paybacks) {
+    owed -= Number(p.amount || 0);
+    if (owed <= 0) { end = p.date; break; }
+  }
+
+  const interest = (amount, from) => amount * interestPerUnit(entry.creditType, rate, from, end);
+  return paybacks.reduce(
+    (sum, p) => sum - interest(Number(p.amount || 0), p.date > start ? p.date : start),
+    interest(Number(entry.amount || 0), start)
+  );
+}
+
+export function computeAccruedForAccount(account, accountTxns, balanceType = 'current', asOf = todayISO()) {
+  return accountTxns
+    .filter(t => t.accountId === account.id && t.kind === "credit" && (balanceType !== 'current' || t.date <= asOf))
+    .reduce((sum, t) => sum + accruedInterest(t, asOf), 0);
+}
+
+const signedAmount = (t) => t.direction === 'in' ? Number(t.amount || 0) : t.direction === 'out' ? -Number(t.amount || 0) : 0;
+
+// A sub-account's balance today: its stored balance without entries dated later.
+// Entries with no known sub-account belong to Unallocated, or the first one.
+export function computeSubAccountBalance(account, sub, accountTxns, asOf = todayISO()) {
+  const subs = account.subAccounts;
+  const fallbackId = (subs.find(s => s.isUnallocated) || subs[0]).id;
+  return accountTxns
+    .filter(t => t.accountId === account.id && t.date > asOf)
+    .filter(t => (subs.some(s => s.id === t.subAccountId) ? t.subAccountId : fallbackId) === sub.id)
+    .reduce((b, t) => b - signedAmount(t), Number(sub.balance || 0));
 }
 
 /**
@@ -231,25 +290,18 @@ export function computeAccruedForAccount(account, accountTxns, balanceType = 'cu
 // `asOf` (YYYY-MM-DD) values a 'current' balance as of that date instead of today, by
 // undoing every entry dated after it.
 export function computeAccountBalance(account, accountTxns, groups, balanceType = 'current', ignoreLedgerFilter = false, asOf = null) {
-  const today = asOf || new Date().toISOString().slice(0, 10);
+  const today = asOf || todayISO();
   const subs = Array.isArray(account.subAccounts) ? account.subAccounts : [];
 
-  const getBaseBalance = (acc) => {
-    let b = Number(acc.balance || 0);
-    if (balanceType === 'current') {
-      const futureTxns = accountTxns.filter(t => t.accountId === acc.id && t.date > today);
-      futureTxns.forEach(t => {
-        const amt = Number(t.amount || 0);
-        if (t.direction === 'out') b += amt;
-        else if (t.direction === 'in') b -= amt;
-      });
+  // Sub-accounts hold the money when there are any; entries always name the account.
+  let base = subs.length > 0
+    ? subs.reduce((s, sub) => s + Number(sub.balance || 0), 0)
+    : Number(account.balance || 0);
+  if (balanceType === 'current') {
+    for (const t of accountTxns) {
+      if (t.accountId === account.id && t.date > today) base -= signedAmount(t);
     }
-    return b;
-  };
-
-  const base = subs.length > 0
-    ? subs.reduce((s, sub) => s + getBaseBalance(sub), 0)
-    : getBaseBalance(account);
+  }
 
   const group = groups.find((g) => g.id === account.groupId);
   const groupType = account.accountType || group?.type;
@@ -268,7 +320,7 @@ export function computeAccountBalance(account, accountTxns, groups, balanceType 
     return cleanBase;
   }
 
-  if (groupType === "credit") return base + computeAccruedForAccount(account, accountTxns, balanceType);
+  if (groupType === "credit") return base + computeAccruedForAccount(account, accountTxns, balanceType, today);
 
   if (groupType === "asset") {
     // If account has subaccounts, trust the base sum (which filters subs by ledger)

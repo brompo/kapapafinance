@@ -7,7 +7,10 @@ import { getGrowthPercentForMonth, withGrowthPercentForMonth, getBudgetForMonth,
 import { TransactionDetail } from '../components/TransactionDetail'
 import { getOpenLoans, loanOutstanding, shiftOpening } from '../utils/bucketLoans'
 import { computeEnvelopeSummary } from '../utils/envelopes'
+import { renameInTxns, renameInTransfers, renameInAccountTxns } from '../utils/renameCategory'
 import { planOpeningHeldIn, describeOpeningHeldIn } from '../utils/openingHeldIn'
+
+const ROWS_PER_PAGE = 50
 
 export function CategoryDetail({
   category,
@@ -24,9 +27,9 @@ export function CategoryDetail({
   setShowAddForm
 }) {
   const {
-    accounts, txns, tab, groups, categories, accountTxns, book,
+    accounts, txns, tab, groups, categories, accountTxns, book, currentBookId,
     addQuickTxn, updateTxn, delTxn, addReimbursement,
-    show, persistBook, categoryMeta, settings, clients, formatMonthLabel, saveBucketOpening
+    show, persistBook, persistBookAndAccounts, categoryMeta, settings, clients, formatMonthLabel, saveBucketOpening
   } = useAppContext()
 
   const [amount, setAmount] = useState('')
@@ -370,17 +373,18 @@ export function CategoryDetail({
       })
     }
 
-    return [...regular, ...gains, ...transfers, ...shared].sort((a, b) => b._sortDate.localeCompare(a._sortDate)).slice(0, 50)
+    return [...regular, ...gains, ...transfers, ...shared].sort((a, b) => b._sortDate.localeCompare(a._sortDate))
   }, [txns, category.name, category.type, accounts, groups, accountTxns, txnTab, book, categories, categoryMeta])
 
+  const [shownCount, setShownCount] = useState(ROWS_PER_PAGE)
   const groupedTxns = useMemo(() => {
     const map = new Map()
-    for (const t of recentTxns) {
+    for (const t of recentTxns.slice(0, shownCount)) {
       if (!map.has(t.date)) map.set(t.date, [])
       map.get(t.date).push(t)
     }
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]))
-  }, [recentTxns])
+  }, [recentTxns, shownCount])
 
   const bucketLoans = useMemo(() => {
     if (category.type !== 'allocation' && category.type !== 'growth') return []
@@ -481,7 +485,8 @@ export function CategoryDetail({
         settings={settings}
         show={show}
         categoryMeta={categoryMeta}
-        onSave={(next) => updateTxn(selectedTxn.raw, next)}
+        clients={clients}
+        onSave={(next, pendingClient) => updateTxn(selectedTxn.raw, next, pendingClient)}
         onClose={() => setSelectedTxn(null)}
         onDelete={() => {
           delTxn(selectedTxn.raw.id)
@@ -624,6 +629,16 @@ export function CategoryDetail({
               <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
                 <button className="btn" style={{ flex: 1 }} onClick={() => setShowEditModal(false)}>Cancel</button>
                 <button className="btn primary" style={{ flex: 1 }} disabled={growthOverBy > 0} onClick={() => {
+                  const newName = editName.trim()
+                  const nameChanged = newName !== category.name
+                  if (!newName) return show('Enter a name.')
+                  if (nameChanged && categories[metaType].includes(newName)) return show(`There is already a card called "${newName}".`)
+                  const finishEdit = () => {
+                    setShowEditModal(false)
+                    show('Card updated.')
+                    // This screen is showing the old name, which has nothing in it now.
+                    if (nameChanged) onClose()
+                  }
                   const existingMeta = categoryMeta[metaType]?.[category.name]
                   const growthUpdate = category.type === 'growth'
                     ? withGrowthPercentForMonth(existingMeta, editMonthKey, Number(String(editPercent).replace(/,/g, '')) || 0)
@@ -631,7 +646,6 @@ export function CategoryDetail({
                   const budgetUpdate = category.type === 'allocation'
                     ? withBudgetForMonth(existingMeta, editMonthKey, Number(String(editBudget).replace(/,/g, '')) || 0)
                     : null
-                  const nameChanged = editName !== category.name
                   const nextMetaForType = { ...(categoryMeta[metaType] || {}) }
                   if (nameChanged) delete nextMetaForType[category.name]
                   // Only one Growth pool may fund Upkeep at a time — clear the flag on
@@ -646,13 +660,13 @@ export function CategoryDetail({
                   const bookUpdate = {
                     categories: {
                       ...categories,
-                      [metaType]: categories[metaType].map(n => n === category.name ? editName : n)
+                      [metaType]: categories[metaType].map(n => n === category.name ? newName : n)
                     },
                     categoryMeta: {
                       ...categoryMeta,
                       [metaType]: {
                         ...nextMetaForType,
-                        [editName]: {
+                        [newName]: {
                           ...(categoryMeta[metaType]?.[category.name] || {}),
                           color: editColor,
                           ...(pipelineMode && { startOnProjects: editStartOnProjects }),
@@ -664,28 +678,26 @@ export function CategoryDetail({
                         }
                       }
                     },
-                    // Renaming a category orphaned its existing transactions (they kept the old
-                    // category string and silently dropped out of every Balance/Spent total),
-                    // making it look like the transactions had vanished. Re-point them here.
+                    // Entries refer to a category by its name, so they all have to follow it.
                     ...(nameChanged && {
-                      txns: (txns || []).map(t =>
-                        t.category === category.name && t.type === category.type ? { ...t, category: editName } : t
-                      )
+                      txns: renameInTxns(txns, metaType, category.name, newName),
+                      transfers: renameInTransfers(book?.transfers, metaType, category.name, newName)
                     })
                   }
+                  const nextAccountTxns = nameChanged
+                    ? renameInAccountTxns(accountTxns, currentBookId, metaType, category.name, newName)
+                    : accountTxns
                   if (category.type === 'allocation' || category.type === 'growth') {
                     const plan = planOpeningHeldIn({ meta: existingMeta, openingBalance: Number(String(editOpeningBalance).replace(/,/g, '')) || 0, accountId: editHeldIn })
-                    bookUpdate.categoryMeta[metaType][editName] = { ...bookUpdate.categoryMeta[metaType][editName], ...plan.metaPatch }
+                    bookUpdate.categoryMeta[metaType][newName] = { ...bookUpdate.categoryMeta[metaType][newName], ...plan.metaPatch }
                     if (plan.moves.length > 0) {
-                      saveBucketOpening({ bookUpdate, moves: plan.moves, bucketName: editName, date: editHeldInDate })
-                      setShowEditModal(false)
-                      show('Card updated.')
+                      saveBucketOpening({ bookUpdate, moves: plan.moves, bucketName: newName, date: editHeldInDate, accountTxns: nextAccountTxns })
+                      finishEdit()
                       return
                     }
                   }
-                  persistBook(bookUpdate)
-                  setShowEditModal(false)
-                  show('Card updated.')
+                  persistBookAndAccounts({ nextBook: bookUpdate, nextAccountTxns })
+                  finishEdit()
                 }}>Save Changes</button>
               </div>
               <button
@@ -732,7 +744,7 @@ export function CategoryDetail({
 
             <div className="catDetailFormGrid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
               <div style={{ position: 'relative' }}>
-                <select value={accountId} onChange={e => setAccountId(e.target.value)} style={{ opacity: 0, position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 10 }}>
+                <select value={accountId} onChange={e => { setAccountId(e.target.value); setAccountError(false) }} style={{ opacity: 0, position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 10 }}>
                   <option value="">Account</option>
                   {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>
@@ -894,6 +906,12 @@ export function CategoryDetail({
                     if (prevValue && operator && amount) {
                       finalAmount = execCalc(prevValue, amount, operator);
                     }
+                    // Stay here if it can't be saved, so nothing typed is lost.
+                    if (!(Number(finalAmount) > 0)) return show('Enter a valid amount.');
+                    if (settings.requireAccountForTxns && !accountId) {
+                      setAccountError(true);
+                      return show('Please select an account.');
+                    }
                     onAddTxn(finalAmount, note, accountId, toAccountId, date, subAccountId, clientId, isRecurring ? { freq: recurringFreq, count: recurringCount } : null, pendingClient, true, logExpenseTarget, decodeRoute(routeValue));
                     setRouteValue('');
                     setAmount(''); setNote(''); setPrevValue(''); setOperator(''); setShowAddForm(false); setLogExpenseTarget(null);
@@ -927,7 +945,7 @@ export function CategoryDetail({
           </div>
         </div>
       ) : (
-        <div className="catDetailHistory" style={{ padding: '4px 16px 40px' }}>
+        <div className="catDetailHistory" style={{ padding: '4px 16px 110px' }}>
           {isSilentGrowth ? (
             <div style={{ width: '100%', marginBottom: 15, marginTop: 12, padding: '12px 14px', borderRadius: 12, background: '#f1f5f9', fontSize: 12, color: '#64748b', textAlign: 'center' }}>
               This pool funds Upkeep — add transactions there instead.
@@ -1154,6 +1172,12 @@ export function CategoryDetail({
               )
             })}
           </div>
+
+          {recentTxns.length > shownCount && (
+            <button className="btn" type="button" style={{ width: '100%', marginTop: 12 }} onClick={() => setShownCount(shownCount + ROWS_PER_PAGE)}>
+              Show older ({recentTxns.length - shownCount} more)
+            </button>
+          )}
 
           {groupedTxns.length === 0 && (
             <div style={{ padding: '40px 0', textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>

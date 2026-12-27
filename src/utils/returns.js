@@ -1,5 +1,4 @@
-import { calculateAssetMetrics } from '../money.js'
-import { todayISO } from '../money.js'
+import { addMonths, calculateAssetMetrics } from '../money.js'
 
 const MS_PER_YEAR = 365 * 24 * 60 * 60 * 1000
 
@@ -65,9 +64,7 @@ function accountBalanceAsOf(account, accountTxns, dateISO) {
 // they aren't double-counted as a contribution.
 export function computeAccountReturn(account, accountTxns, allAccounts, groupsById, asOfDate, windowMonths = 12) {
   const windowEnd = asOfDate
-  const startDate = new Date(windowEnd + 'T00:00:00')
-  startDate.setMonth(startDate.getMonth() - windowMonths)
-  const windowStart = startDate.toISOString().slice(0, 10)
+  const windowStart = addMonths(windowEnd, -windowMonths)
 
   const ownTxns = accountTxns.filter(t => t.accountId === account.id)
   const realTxns = ownTxns.filter(t => t.kind !== 'valuation')

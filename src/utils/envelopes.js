@@ -103,6 +103,21 @@ function cascadeForMonth(ledger, monthKey) {
   return { upkeepDistributed, lifestyleDistributed, growthDistributed, growthFundingUpkeep, growthUnallocated }
 }
 
+// The expense a reimbursement pays back, while that expense still exists.
+export function reimbursedTxn(t, txnById) {
+  return t.reimbursementOf ? txnById.get(t.reimbursementOf) : undefined
+}
+
+// Money that came back counts as negative spending in the bucket it was spent from,
+// on the day it reached the account, so the bucket and the account move together.
+function withReimbursements(txns) {
+  const txnById = new Map(txns.map(t => [t.id, t]))
+  return txns.map(t => {
+    const spent = reimbursedTxn(t, txnById)
+    return spent ? { type: spent.type, category: spent.category, date: t.date, amount: -Number(t.amount || 0) } : t
+  })
+}
+
 // `period` is either a month key ("2026-07") or a year key ("2026") — its length
 // (7 vs 4) tells us which. "This period" figures match on that prefix; the
 // cumulative Balance always cuts off at the end of that period's last month,
@@ -114,8 +129,9 @@ export function computeEnvelopeSummary(ledger, period) {
   const thruPeriod = (d) => !!d && d.slice(0, 7) <= cutoffMonth
   const monthInPeriod = (m) => m.slice(0, period.length) === period
 
+  const spending = withReimbursements(txns)
   const sumTxn = (type, category, dateFilter) =>
-    txns
+    spending
       .filter(t => t.type === type && (category == null || t.category === category) && dateFilter(t.date))
       .reduce((s, t) => s + Number(t.amount || 0), 0)
 

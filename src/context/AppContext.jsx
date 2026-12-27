@@ -3,14 +3,17 @@ import {
   uid, normalizeVault, isVaultEmpty, BOOK_IDS, resolveDefaultTab
 } from '../utils/ledger.js'
 import { collectionStatus } from '../utils/pipeline.js'
-import { todayISO, monthsBetween, daysBetween, calculateAssetMetrics, monthKey, fmtTZS } from '../money.js'
+import { todayISO, addMonths, addDays, calculateAssetMetrics, computeAccountBalance, monthKey, fmtTZS } from '../money.js'
 import {
-  SEED_KEY, PIN_FLOW_KEY, DEFAULT_TAB
+  DEFAULT_TAB
 } from '../constants.js'
+import { findPairedEntry } from '../utils/pairedEntries.js'
+import { applyAccountDelta, replaceTxnEntries, resolveSubId, signedAmount, txnIdOfEntry } from '../utils/txnEntries.js'
+import { findPayback, withPayback } from '../utils/paybacks.js'
 import { adjustOpening, accountLoanOutstanding } from '../utils/bucketLoans.js'
 import { useVault } from '../hooks/useVault.js'
-import { useGoogleDrive } from '../hooks/useGoogleDrive.js'
-import { loadVaultPlain, exportEncryptedBackup, importEncryptedBackup, resetAll, hasPin } from '../cryptoVault.js'
+import { useBackups } from '../hooks/useBackups.js'
+import { loadVaultPlain, isPinActive } from '../cryptoVault.js'
 
 const AppContext = createContext()
 
@@ -44,7 +47,6 @@ export function AppProvider({ children }) {
     setStage,
     setTab,
     show,
-    setSelectedCategory: handleSelectCategory,
     isVaultEmpty,
     normalizeVault,
     vault,
@@ -56,8 +58,7 @@ export function AppProvider({ children }) {
     console.log('AppContext: Starting initialization...')
     async function init() {
       try {
-        const isPinned = localStorage.getItem(PIN_FLOW_KEY) === 'true'
-        if (isPinned && hasPin()) {
+        if (isPinActive()) {
           setStage('unlock')
           return
         }
@@ -82,37 +83,23 @@ export function AppProvider({ children }) {
   }, [])
 
   const {
-    handleSetPin,
-    handleUnlock,
-    handlePinToggle,
     persist,
     persistBook: persistBookRaw,
     persistBookAndAccounts: persistBookAndAccountsRaw,
     updateSettings,
+    patchSettings,
+    replaceVault,
     allAccounts,
-    allAccountTxns,
-    pin, setPin, pin2, setPin2
+    allAccountTxns
   } = vaultControls
 
-  const cloudGoogleControls = useGoogleDrive({
-    vault,
-    setVaultState,
-    show,
-    normalizeVault,
+  const backupControls = useBackups({
+    stage,
     settings: vault.settings || {},
-    updateSettings,
-    persist,
-    setTab,
-    DEFAULT_TAB,
-    setStage
+    patchSettings,
+    replaceVault,
+    show
   })
-
-  function handleReset() {
-    if (window.confirm('Wipe all data and reset?')) {
-      resetAll()
-      setStage('landing')
-    }
-  }
 
   // Which book (transaction / flow) the current tab operates on. Transaction
   // is the default/fallback for every tab that isn't Flow itself (Accounts,
@@ -204,9 +191,7 @@ export function AppProvider({ children }) {
   }, [filteredTxns, accounts, allAccountTxns, book, groups, month])
 
   function shiftMonth(delta) {
-    const d = new Date(month + '-01')
-    d.setMonth(d.getMonth() + delta)
-    setMonth(d.toISOString().slice(0, 7))
+    setMonth(addMonths(`${month}-01`, delta).slice(0, 7))
   }
 
   function formatMonthLabel(m) {
@@ -214,69 +199,44 @@ export function AppProvider({ children }) {
     return d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
   }
 
-  function applyAccountDelta(nextAccounts, accountId, subAccountId, delta) {
-    return nextAccounts.map(a => {
-      if (a.id !== accountId) return a
-      const subs = Array.isArray(a.subAccounts) ? a.subAccounts : []
-      if (!subs.length) return { ...a, balance: Number(a.balance || 0) + delta }
-      // No (or unknown) bucket given: land on Unallocated, else the first bucket,
-      // so a transfer never silently drops its money.
-      const targetId = subs.some(s => s.id === subAccountId)
-        ? subAccountId
-        : (subs.find(s => s.isUnallocated)?.id || subs[0].id)
-      const nextSubs = subs.map(s => (
-        s.id === targetId ? { ...s, balance: Number(s.balance || 0) + delta } : s
-      ))
-      return { ...a, subAccounts: nextSubs }
-    })
-  }
-
   function findAccountByIdOrName(idOrName) {
     if (!idOrName) return null
     return allAccounts.find(a => a.id === idOrName || a.name === idOrName) || null
   }
 
-  function isInflowType(type) {
-    return type === 'income' || type === 'collection'
-  }
-
   async function addQuickTxn({ type, amount, category, note, accountId, toAccountId, date, subAccountId, clientId, recurring, pendingClient, updateDefaultAccount, needsCompliance, complianceAmount, projectId, expenditureId, routeTo }) {
     const amt = Number(amount || 0)
     if (!amt || amt <= 0) { show('Enter a valid amount.'); return false; }
-    if (categoryMeta.requireAccountForTxns && !accountId) { show('Please select an account.'); return false; }
+    if (vault.settings?.requireAccountForTxns && !accountId) { show('Please select an account.'); return false; }
 
     const isRecurring = recurring && recurring.count > 1;
     const count = isRecurring ? recurring.count : 1;
     const freq = isRecurring ? recurring.freq : 'none';
 
     const newTxns = [];
-    const newAcctTxns = [];
-    const baseDate = new Date(date || todayISO());
-    let totalDelta = 0;
+    const firstDate = date || todayISO();
+    const dateOf = {
+      daily: (i) => addDays(firstDate, i),
+      weekly: (i) => addDays(firstDate, i * 7),
+      monthly: (i) => addMonths(firstDate, i),
+      yearly: (i) => addMonths(firstDate, i * 12)
+    }[freq] || (() => firstDate);
+
+    let nextAccounts = allAccounts
+    let nextAccountTxns = allAccountTxns
 
     for (let i = 0; i < count; i++) {
-      const iterId = uid();
-      let iterDate = new Date(baseDate.getTime());
-
-      if (i > 0) {
-        if (freq === 'daily') iterDate.setDate(iterDate.getDate() + i);
-        else if (freq === 'weekly') iterDate.setDate(iterDate.getDate() + (i * 7));
-        else if (freq === 'monthly') iterDate.setMonth(iterDate.getMonth() + i);
-        else if (freq === 'yearly') iterDate.setFullYear(iterDate.getFullYear() + i);
-      }
-
-      const iterDateStr = iterDate.toISOString().slice(0, 10);
       const iterNote = isRecurring
         ? `${note ? note.trim() + ' ' : ''}(${i + 1} of ${count})`
         : (note ? note.trim() : '');
 
       const t = {
-        id: iterId,
+        id: uid(),
         type,
         amount: amt,
         category,
         note: iterNote,
-        date: iterDateStr,
+        date: dateOf(i),
         accountId: accountId || '',
         toAccountId: toAccountId || '',
         subAccountId: subAccountId || '',
@@ -290,88 +250,9 @@ export function AppProvider({ children }) {
       };
 
       newTxns.push(t);
-      totalDelta += (isInflowType(t.type) ? amt : -amt);
-
-      if (t.accountId) {
-        const acct = allAccounts.find(a => String(a.id) === String(t.accountId) || a.name === t.accountId);
-        if (acct) {
-          const subs = Array.isArray(acct.subAccounts) ? acct.subAccounts : [];
-          const targetSubId = subs.length
-            ? (subAccountId && subs.find(s => s.id === subAccountId)
-              ? subAccountId
-              : (subs.find(s => s.isUnallocated)?.id || subs[0]?.id))
-            : null;
-
-          const entry = {
-            id: `txn-${t.id}`,
-            accountId: acct.id,
-            subAccountId: targetSubId,
-            amount: amt,
-            direction: isInflowType(t.type) ? 'in' : 'out',
-            kind: 'txn',
-            relatedAccountId: t.toAccountId || null,
-            note: t.note || t.category,
-            date: t.date,
-            clientId: t.clientId || ''
-          };
-          newAcctTxns.push(entry);
-        }
-      }
-
-      if (t.toAccountId) {
-        const acct = allAccounts.find(a => String(a.id) === String(t.toAccountId) || a.name === t.toAccountId);
-        if (acct) {
-          const subs = Array.isArray(acct.subAccounts) ? acct.subAccounts : [];
-          const targetSubId = subs.length
-            ? (subAccountId && subs.find(s => s.id === subAccountId)
-              ? subAccountId
-              : (subs.find(s => s.isUnallocated)?.id || subs[0]?.id))
-            : null;
-
-          const entry = {
-            id: `txn-${t.id}-to`,
-            accountId: acct.id,
-            subAccountId: targetSubId,
-            amount: amt,
-            direction: 'in',
-            kind: 'txn',
-            relatedAccountId: t.accountId || null,
-            note: t.note || t.category,
-            date: t.date,
-            clientId: t.clientId || ''
-          };
-          newAcctTxns.push(entry);
-        }
-      }
-    }
-
-    let nextAccounts = allAccounts
-    let nextAccountTxns = allAccountTxns
-
-    if (newAcctTxns.length > 0) {
-      const activeTxnIds = new Set(newAcctTxns.map(e => String(e.accountId)));
-      // Update account balances
-      nextAccounts = allAccounts.map(a => {
-        let delta = 0;
-        if (activeTxnIds.has(String(a.id)) || activeTxnIds.has(a.name)) {
-          // This account was involved in at least one of the new transactions
-          const relatedEntries = newAcctTxns.filter(e => String(e.accountId) === String(a.id) || e.accountName === a.name);
-          delta = relatedEntries.reduce((s, e) => s + (e.direction === 'in' ? e.amount : -e.amount), 0);
-        }
-        if (!delta) return a;
-
-        const subs = Array.isArray(a.subAccounts) ? a.subAccounts : [];
-        if (!subs.length) return { ...a, balance: Number(a.balance || 0) + delta };
-
-        // For simplicity, apply to first sub if not specified, otherwise specific sub
-        const targetSubId = subAccountId || subs[0]?.id;
-        const nextSubs = subs.map(s => (
-          s.id === targetSubId ? { ...s, balance: Number(s.balance || 0) + delta } : s
-        ));
-        return { ...a, subAccounts: nextSubs };
-      });
-
-      nextAccountTxns = [...newAcctTxns.reverse(), ...allAccountTxns];
+      ({ accounts: nextAccounts, accountTxns: nextAccountTxns } = replaceTxnEntries({
+        accounts: nextAccounts, accountTxns: nextAccountTxns, before: null, after: t
+      }))
     }
 
     const nextClients = pendingClient ? [...(vault.clients || []), pendingClient] : undefined;
@@ -407,144 +288,53 @@ export function AppProvider({ children }) {
     return newTxns[0];
   }
 
-  async function updateTxn(original, next) {
-    const nextTxns = txns.map(t => (t.id === original.id ? next : t))
-
-    let nextAccounts = allAccounts
-    const oldAccount = findAccountByIdOrName(original.accountId)
-    const newAccount = findAccountByIdOrName(next.accountId)
-
-    const oldDelta = isInflowType(original.type) ? Number(original.amount || 0) : -Number(original.amount || 0)
-    const newDelta = isInflowType(next.type) ? Number(next.amount || 0) : -Number(next.amount || 0)
-
-    if (oldAccount) {
-      nextAccounts = nextAccounts.map(a => {
-        if (a.id !== oldAccount.id) return a
-        const subs = Array.isArray(a.subAccounts) ? a.subAccounts : []
-        if (!subs.length) return { ...a, balance: Number(a.balance || 0) - oldDelta }
-        const targetSubId = subs[0]?.id
-        const nextSubs = subs.map(s => (
-          s.id === targetSubId ? { ...s, balance: Number(s.balance || 0) - oldDelta } : s
-        ))
-        return { ...a, subAccounts: nextSubs }
-      })
-    }
-    if (newAccount) {
-      nextAccounts = nextAccounts.map(a => {
-        if (a.id !== newAccount.id) return a
-        const subs = Array.isArray(a.subAccounts) ? a.subAccounts : []
-        if (!subs.length) return { ...a, balance: Number(a.balance || 0) + newDelta }
-        const targetSubId = subs[0]?.id
-        const nextSubs = subs.map(s => (
-          s.id === targetSubId ? { ...s, balance: Number(s.balance || 0) + newDelta } : s
-        ))
-        return { ...a, subAccounts: nextSubs }
-      })
-    }
-
-    // Only this book's own entries are rebuilt below. Transfers, opening balances,
-    // adjustments and the other book's entries share kind 'txn' and must be kept.
-    const rebuiltIds = new Set(txns.flatMap(t => [`txn-${t.id}`, `txn-${t.id}-to`]))
-    const nonTxnEntries = allAccountTxns.filter(t => t.kind !== 'txn')
-    const otherTxnEntries = allAccountTxns.filter(t => t.kind === 'txn' && !rebuiltIds.has(t.id))
-    const txnEntries = []
-    nextTxns.forEach(t => {
-      if (t.accountId) {
-        const acct = findAccountByIdOrName(t.accountId)
-        if (acct) {
-          const subs = Array.isArray(acct.subAccounts) ? acct.subAccounts : []
-          const targetSubId = subs.length ? subs[0]?.id : null
-          txnEntries.push({
-            id: `txn-${t.id}`,
-            accountId: acct.id,
-            subAccountId: targetSubId,
-            amount: Number(t.amount || 0),
-            direction: isInflowType(t.type) ? 'in' : 'out',
-            kind: 'txn',
-            relatedAccountId: t.toAccountId || null,
-            note: t.note || t.category,
-            date: t.date || todayISO(),
-            clientId: t.clientId || ''
-          })
-        }
-      }
-      if (t.toAccountId) {
-        const acct = findAccountByIdOrName(t.toAccountId)
-        if (acct) {
-          const subs = Array.isArray(acct.subAccounts) ? acct.subAccounts : []
-          const targetSubId = subs.length ? subs[0]?.id : null
-          txnEntries.push({
-            id: `txn-${t.id}-to`,
-            accountId: acct.id,
-            subAccountId: targetSubId,
-            amount: Number(t.amount || 0),
-            direction: 'in',
-            kind: 'txn',
-            relatedAccountId: t.accountId || null,
-            note: t.note || t.category,
-            date: t.date || todayISO(),
-            clientId: t.clientId || ''
-          })
-        }
-      }
+  // Saves one transaction's change in the book that holds it, together with its
+  // account entries and balances. `next` null deletes it.
+  function saveTxnChange(bookId, original, next, { movedSubId, pendingClient } = {}) {
+    const target = vault[bookId]
+    const { accounts: nextAccounts, accountTxns: nextAccountTxns } = replaceTxnEntries({
+      accounts: allAccounts, accountTxns: allAccountTxns, before: original, after: next, movedSubId
     })
-
-    persistBookAndAccounts({
-      bookId: currentBookId,
-      nextBook: { ...book, txns: nextTxns },
+    const nextTxns = target.txns.flatMap(t => {
+      if (t.id === original.id) return next ? [next] : []
+      // The expense keeps a note of what was reimbursed, so that changes too.
+      if (t.id === original.reimbursementOf) {
+        return [{
+          ...t,
+          reimbursedBy: (t.reimbursedBy || []).flatMap(r =>
+            r.txnId !== original.id ? [r] : next ? [{ ...r, amount: Number(next.amount || 0) }] : [])
+        }]
+      }
+      return [t]
+    })
+    persistBookAndAccountsRaw({
+      bookId,
+      nextBook: { ...target, txns: nextTxns },
       nextAccounts,
-      nextAccountTxns: [...txnEntries, ...otherTxnEntries, ...nonTxnEntries]
+      nextAccountTxns,
+      nextClients: pendingClient ? [...(vault.clients || []), pendingClient] : undefined
     })
+  }
+
+  // The transaction behind an account entry, from whichever book holds it.
+  function findEntryTxn(entryId) {
+    const id = txnIdOfEntry(entryId)
+    for (const bookId of BOOK_IDS) {
+      const txn = (vault[bookId]?.txns || []).find(t => t.id === id)
+      if (txn) return { bookId, txn }
+    }
+    return null
+  }
+
+  async function updateTxn(original, next, pendingClient) {
+    saveTxnChange(currentBookId, original, { ...next, date: next.date || todayISO() }, { pendingClient })
     show('Updated.')
   }
 
   async function delTxn(id) {
     const t = txns.find(x => x.id === id)
     if (!t) return
-
-    let nextAccounts = allAccounts
-    let nextAccountTxns = allAccountTxns
-
-    if (t.accountId) {
-      const acct = findAccountByIdOrName(t.accountId)
-      if (acct) {
-        const entryId = `txn-${t.id}`
-        const entry = allAccountTxns.find(at => at.id === entryId)
-
-        if (entry) {
-          const delta = isInflowType(t.type) ? -Number(t.amount || 0) : Number(t.amount || 0)
-          const subs = Array.isArray(acct.subAccounts) ? acct.subAccounts : []
-          const subId = entry.subAccountId || t.subAccountId || (subs.length ? subs[0].id : null)
-          nextAccounts = applyAccountDelta(nextAccounts, acct.id, subId, delta)
-          nextAccountTxns = nextAccountTxns.filter(at => at.id !== entryId)
-        }
-      }
-    }
-
-    if (t.toAccountId) {
-      const acct = findAccountByIdOrName(t.toAccountId)
-      if (acct) {
-        const entryId = `txn-${t.id}-to`
-        const entry = allAccountTxns.find(at => at.id === entryId)
-
-        if (entry) {
-          const delta = -Number(t.amount || 0) // Reverse 'in'
-          const subs = Array.isArray(acct.subAccounts) ? acct.subAccounts : []
-          const subId = entry.subAccountId || t.subAccountId || (subs.length ? subs[0].id : null)
-          nextAccounts = applyAccountDelta(nextAccounts, acct.id, subId, delta)
-          nextAccountTxns = nextAccountTxns.filter(at => at.id !== entryId)
-        }
-      }
-    }
-
-    const nextTxns = txns.filter(x => x.id !== id)
-
-    persistBookAndAccounts({
-      bookId: currentBookId,
-      nextBook: { ...book, txns: nextTxns },
-      nextAccounts,
-      nextAccountTxns
-    })
+    saveTxnChange(currentBookId, t, null)
     show('Deleted.')
   }
 
@@ -580,20 +370,9 @@ export function AppProvider({ children }) {
     const nextTxns = txns.map(t => t.id === originalTxnId ? updatedOriginal : t)
     nextTxns.unshift(reimbTxn)
 
-    let nextAccounts = applyAccountDelta(allAccounts, accountId, subAccountId, amt)
-    const entry = {
-      id: `txn-${reimbTxn.id}`,
-      accountId,
-      subAccountId,
-      amount: amt,
-      direction: 'in',
-      kind: 'txn',
-      relatedAccountId: null,
-      note: reimbTxn.note,
-      date: reimbTxn.date,
-      clientId: ''
-    }
-    const nextAccountTxns = [entry, ...allAccountTxns]
+    const { accounts: nextAccounts, accountTxns: nextAccountTxns } = replaceTxnEntries({
+      accounts: allAccounts, accountTxns: allAccountTxns, before: null, after: reimbTxn
+    })
 
     persistBookAndAccounts({
       bookId: currentBookId,
@@ -604,13 +383,28 @@ export function AppProvider({ children }) {
     show('Reimbursement saved.')
   }
 
-  async function upsertAccount(acc) {
+  // `correction` (signed) also moves the balance, recorded as an entry, in the same save.
+  async function upsertAccount(acc, correction = 0) {
     const exists = allAccounts.find(a => a.id === acc.id)
-    const nextAccounts = exists
+    let nextAccounts = exists
       ? allAccounts.map(a => a.id === acc.id ? acc : a)
       : [...allAccounts, acc]
+    let nextAccountTxns
+    if (correction) {
+      nextAccounts = applyAccountDelta(nextAccounts, acc.id, null, correction)
+      nextAccountTxns = [{
+        id: `txn-${uid()}`,
+        accountId: acc.id,
+        subAccountId: resolveSubId(acc),
+        amount: Math.abs(correction),
+        direction: correction > 0 ? 'in' : 'out',
+        kind: 'adjust',
+        note: 'Balance correction',
+        date: todayISO()
+      }, ...allAccountTxns]
+    }
 
-    persistBookAndAccounts({ bookId: currentBookId, nextAccounts })
+    persistBookAndAccounts({ nextAccounts, nextAccountTxns })
     show(exists ? 'Account updated.' : 'Account created.')
   }
 
@@ -631,7 +425,14 @@ export function AppProvider({ children }) {
     const fromAcc = allAccounts.find(a => a.id === fromAccountId)
     if (!intoAcc || !fromAcc || intoAcc.id === fromAcc.id) return
 
-    const amt = Number(fromAcc.balance || 0)
+    // Sub-accounts hold the money when there are any. Savings show the sum of their entries.
+    const fromSubs = Array.isArray(fromAcc.subAccounts) ? fromAcc.subAccounts : []
+    const isSavings = groups.find(g => g.id === fromAcc.groupId)?.metaCategory === 'savings'
+    const amt = fromSubs.length
+      ? fromSubs.reduce((sum, sub) => sum + Number(sub.balance || 0), 0)
+      : isSavings
+        ? computeAccountBalance(fromAcc, allAccountTxns, groups, 'projected')
+        : Number(fromAcc.balance || 0)
     const today = todayISO()
     const newEntries = amt ? [
       {
@@ -640,17 +441,15 @@ export function AppProvider({ children }) {
         note: `Merged into ${intoAcc.name}`, date: today
       },
       {
-        id: `txn-${uid()}`, accountId: intoAcc.id, subAccountId: null,
+        id: `txn-${uid()}`, accountId: intoAcc.id, subAccountId: resolveSubId(intoAcc),
         amount: Math.abs(amt), direction: amt > 0 ? 'in' : 'out', kind: 'adjust',
         note: `Merged from ${fromAcc.name}`, date: today
       }
     ] : []
 
-    const nextAccounts = allAccounts.map(a => {
-      if (a.id === intoAcc.id) return { ...a, balance: Number(a.balance || 0) + amt }
-      if (a.id === fromAcc.id) return { ...a, balance: 0, archived: true }
-      return a
-    })
+    const nextAccounts = applyAccountDelta(allAccounts, intoAcc.id, null, amt).map(a => (
+      a.id === fromAcc.id ? { ...a, balance: 0, subAccounts: [], archived: true } : a
+    ))
 
     // Re-point any category default-account settings that pointed at the
     // absorbed account, in every book, so future quick-adds default to the
@@ -845,7 +644,7 @@ export function AppProvider({ children }) {
 
   // Saves a bucket's changes and, in the same write, adds or removes the opening
   // balance on the account that holds it. moves: [{ accountId, amount (signed), moved? }].
-  async function saveBucketOpening({ bookUpdate, moves, bucketName, date }) {
+  async function saveBucketOpening({ bookUpdate, moves, bucketName, date, accountTxns: baseTxns = allAccountTxns }) {
     let nextAccounts = allAccounts
     const entries = []
     for (const m of moves) {
@@ -864,11 +663,16 @@ export function AppProvider({ children }) {
       })
       nextAccounts = applyAccountDelta(nextAccounts, m.accountId, null, inflow ? amt : -amt)
     }
-    persistBookAndAccounts({ nextBook: bookUpdate, nextAccounts, nextAccountTxns: [...entries, ...allAccountTxns] })
+    persistBookAndAccounts({ nextBook: bookUpdate, nextAccounts, nextAccountTxns: [...entries, ...baseTxns] })
+  }
+
+  // Notes a payback on the loan it repays, linked to the payback's own entries.
+  function withPaybackNoted(loanId, payback) {
+    return allAccountTxns.map(t => t.id === loanId ? { ...t, paidBack: [...(t.paidBack || []), payback] } : t)
   }
 
   async function transferAccount(params) {
-    const { fromId, toId, amount, note, fromSubAccountId, toSubAccountId, date, patchTxn, bucketRestore } = params
+    const { fromId, toId, amount, note, fromSubAccountId, toSubAccountId, date, paybackOf, bucketRestore } = params
     const amt = Number(amount || 0)
     if (!amt) return show('Enter amount.')
 
@@ -899,8 +703,8 @@ export function AppProvider({ children }) {
     let nextAccounts = applyAccountDelta(allAccounts, fromId, fromSubAccountId, -amt)
     nextAccounts = applyAccountDelta(nextAccounts, toId, toSubAccountId, amt)
 
-    const baseTxns = patchTxn
-      ? allAccountTxns.map(t => t.id === patchTxn.id ? { ...t, ...patchTxn.fields } : t)
+    const baseTxns = paybackOf
+      ? withPaybackNoted(paybackOf, { amount: amt, date: outEntry.date, entryId: `txn-${tid}` })
       : allAccountTxns
 
     const nextAccountTxns = [outEntry, inEntry, ...baseTxns]
@@ -1002,7 +806,7 @@ export function AppProvider({ children }) {
     show('Settled.')
   }
 
-  async function payCreditBack({ creditAccountId, creditSubAccountId, fromAccountId, fromSubAccountId, amount, note, date, patchTxn }) {
+  async function payCreditBack({ creditAccountId, creditSubAccountId, fromAccountId, fromSubAccountId, amount, note, date, paybackOf }) {
     const amt = Number(amount || 0)
     if (!amt) return show('Enter amount.')
 
@@ -1033,8 +837,8 @@ export function AppProvider({ children }) {
     let nextAccounts = applyAccountDelta(allAccounts, creditAccountId, creditSubAccountId, -amt)
     nextAccounts = applyAccountDelta(nextAccounts, fromAccountId, fromSubAccountId, -amt)
 
-    const baseTxns = patchTxn
-      ? allAccountTxns.map(t => t.id === patchTxn.id ? { ...t, ...patchTxn.fields } : t)
+    const baseTxns = paybackOf
+      ? withPaybackNoted(paybackOf, { amount: amt, date: creditOutEntry.date, entryId: `txn-${tid}` })
       : allAccountTxns
 
     persistBookAndAccounts({ bookId: currentBookId, nextAccounts, nextAccountTxns: [creditOutEntry, walletOutEntry, ...baseTxns] })
@@ -1045,92 +849,141 @@ export function AppProvider({ children }) {
     const original = allAccountTxns.find(t => t.id === id)
     if (!original) return
 
-    const next = { ...original, ...fields }
+    // An entry made by a transaction is edited through that transaction, so the
+    // Transaction or Family page changes with it.
+    const owner = findEntryTxn(id)
+    if (owner) {
+      const { bookId, txn } = owner
+      const isTo = id.endsWith('-to')
+      const accountMoved = fields.accountId !== undefined && fields.accountId !== original.accountId
+      const subMoved = !accountMoved && !isTo && (fields.subAccountId || null) !== (original.subAccountId || null)
+      // An entry with no note of its own shows the category name instead.
+      const noteChanged = fields.note !== undefined && fields.note !== original.note
+      const nextTxn = {
+        ...txn,
+        amount: fields.amount ?? txn.amount,
+        date: fields.date || txn.date,
+        ...(noteChanged && { note: fields.note }),
+        ...(accountMoved && { [isTo ? 'toAccountId' : 'accountId']: fields.accountId }),
+        ...((subMoved || (accountMoved && !isTo)) && { subAccountId: fields.subAccountId || '' })
+      }
+      saveTxnChange(bookId, txn, nextTxn, { movedSubId: subMoved ? fields.subAccountId || null : undefined })
+      show('Updated.')
+      return
+    }
 
-    const oldDelta = original.direction === 'in' ? Number(original.amount || 0) : -Number(original.amount || 0)
-    const newDelta = next.direction === 'in' ? Number(next.amount || 0) : -Number(next.amount || 0)
-
-    let nextAccounts = applyAccountDelta(allAccounts, original.accountId, original.subAccountId, -oldDelta)
-    nextAccounts = applyAccountDelta(nextAccounts, next.accountId, next.subAccountId, newDelta)
-
-    const nextAccountTxns = allAccountTxns.map(t => t.id === id ? next : t)
-
-    // If this entry is linked to a book transaction, sync date/amount/note there too
-    let nextBook
-    if (original.kind === 'txn') {
-      const catId = id.replace(/^txn-/, '').replace(/-to$/, '')
-      const bookTxn = txns.find(t => t.id === catId)
-      if (bookTxn) {
-        const updatedBookTxn = {
-          ...bookTxn,
-          ...(fields.date !== undefined && { date: fields.date }),
-          ...(fields.amount !== undefined && { amount: fields.amount }),
-          ...(fields.note !== undefined && { note: fields.note }),
+    // Transfers, loans and paybacks are saved as two entries, one per account. The
+    // other side is edited with this one so the amounts and dates can't drift apart.
+    const { otherAccountId, otherSubAccountId, ...ownFields } = fields
+    const other = findPairedEntry(original, allAccountTxns)
+    const next = withUnitPrice({ ...original, ...ownFields })
+    const changed = new Map([[id, next]])
+    if (other) {
+      const accountId = otherAccountId || other.accountId
+      const nextOther = withUnitPrice({
+        ...other,
+        amount: next.amount,
+        date: next.date,
+        ...(other.note === original.note && { note: next.note }),
+        accountId,
+        subAccountId: otherAccountId ? (otherSubAccountId || null) : other.subAccountId,
+      })
+      // Each side keeps pointing at the account on the other side.
+      const linkTo = (entry, linked) => {
+        if (entry.relatedAccountId) entry.relatedAccountId = linked.accountId
+        if (entry.creditToAccountId) {
+          entry.creditToAccountId = linked.accountId
+          entry.creditToSubAccountId = linked.subAccountId || null
         }
-        nextBook = { ...book, txns: txns.map(t => t.id === catId ? updatedBookTxn : t) }
+      }
+      linkTo(next, nextOther)
+      linkTo(nextOther, next)
+      changed.set(other.id, nextOther)
+    }
+    // An asset sale is three entries: the sale, the money received and the new price.
+    if (original.linkId) {
+      const sale = allAccountTxns.find(t => t.linkId === original.linkId && t.kind === 'sale')
+      const unitPrice = sale && Number(sale.quantity) ? next.amount / Number(sale.quantity) : undefined
+      for (const t of allAccountTxns) {
+        if (t.linkId !== original.linkId || t.id === id) continue
+        changed.set(t.id, {
+          ...t,
+          date: next.date,
+          ...(t.kind === 'valuation' ? { unitPrice: unitPrice ?? t.unitPrice } : { amount: next.amount }),
+          ...(t.kind === 'sale' && { unitPrice })
+        })
       }
     }
 
+    let nextAccounts = allAccounts
+    for (const t of allAccountTxns) {
+      if (changed.has(t.id)) nextAccounts = applyAccountDelta(nextAccounts, t.accountId, t.subAccountId, -signedAmount(t))
+    }
+    for (const t of changed.values()) nextAccounts = applyAccountDelta(nextAccounts, t.accountId, t.subAccountId, signedAmount(t))
+
+    let vaultUpdate = { ...vault, accounts: nextAccounts }
+
     // Changing a loan's bucket or amount re-books what the bucket is owed:
     // the old bucket gets its unpaid part back, the new one is charged the new unpaid part.
-    const oldBucket = original.kind === 'credit' ? original.bucket : null
-    const newBucket = next.kind === 'credit' ? next.bucket : null
-    if (oldBucket || newBucket) {
-      let vaultUpdate = { ...vault, accounts: nextAccounts, accountTxns: nextAccountTxns }
-      if (nextBook) vaultUpdate[currentBookId] = { ...book, ...nextBook }
-      if (oldBucket) vaultUpdate = withBucketAdjust(vaultUpdate, oldBucket, accountLoanOutstanding(original))
-      if (newBucket) vaultUpdate = withBucketAdjust(vaultUpdate, newBucket, -accountLoanOutstanding(next))
-      persist(vaultUpdate)
-    } else {
-      persistBookAndAccounts({ bookId: currentBookId, nextAccounts, nextAccountTxns, nextBook })
+    if (original.kind === 'credit') {
+      if (original.bucket) vaultUpdate = withBucketAdjust(vaultUpdate, original.bucket, accountLoanOutstanding(original))
+      if (next.bucket) vaultUpdate = withBucketAdjust(vaultUpdate, next.bucket, -accountLoanOutstanding(next))
     }
+    // Changing a payback changes how much of its loan is paid.
+    const payback = findPayback([original, other].filter(Boolean), allAccountTxns)
+    if (payback) {
+      const { loan } = payback
+      const nextLoan = withPayback(payback, { amount: Number(next.amount || 0), date: next.date })
+      changed.set(loan.id, nextLoan)
+      if (loan.bucket) vaultUpdate = withBucketAdjust(vaultUpdate, loan.bucket, accountLoanOutstanding(loan) - accountLoanOutstanding(nextLoan))
+    }
+
+    persist({ ...vaultUpdate, accountTxns: allAccountTxns.map(t => changed.get(t.id) || t) })
     show('Updated.')
+  }
+
+  // The price per unit follows the amount of a purchase or sale.
+  function withUnitPrice(entry) {
+    const quantity = Number(entry.quantity || 0)
+    if (!quantity || (entry.kind !== 'purchase' && entry.kind !== 'sale')) return entry
+    return { ...entry, unitPrice: (Number(entry.amount || 0) - Number(entry.fee || 0)) / quantity }
   }
 
   async function deleteAccountTxn(txnId) {
     const t = allAccountTxns.find(x => x.id === txnId)
     if (!t) return
 
-    // Loan and payback entries are created in pairs sharing a base id, e.g.
-    // txn-abc-loan / txn-abc-out  or  txn-abc-out / txn-abc-in
-    const baseMatch = txnId.match(/^(.+)-(loan|out|in)$/)
-    const toDelete = baseMatch
-      ? new Set(allAccountTxns.filter(x => x.id.startsWith(baseMatch[1] + '-')).map(x => x.id))
-      : new Set([txnId])
+    const owner = findEntryTxn(txnId)
+    if (owner) {
+      saveTxnChange(owner.bookId, owner.txn, null)
+      show('Deleted.')
+      return
+    }
+
+    // Transfers, loans and paybacks are two entries, and an asset sale is three.
+    const other = findPairedEntry(t, allAccountTxns)
+    const removed = allAccountTxns.filter(x => x === t || x === other || (t.linkId && x.linkId === t.linkId))
+    const removedIds = new Set(removed.map(x => x.id))
 
     let nextAccounts = allAccounts
-    for (const id of toDelete) {
-      const tx = allAccountTxns.find(x => x.id === id)
-      if (!tx) continue
-      const delta = tx.direction === 'in' ? -Number(tx.amount || 0) : Number(tx.amount || 0)
-      nextAccounts = applyAccountDelta(nextAccounts, tx.accountId, tx.subAccountId, delta)
-    }
-
-    const nextAccountTxns = allAccountTxns.filter(x => !toDelete.has(x.id))
-
-    // Derive category txn ids from account entries with kind 'txn' (id pattern: txn-<catId> or txn-<catId>-to)
-    const catIdsToDelete = new Set(
-      [...toDelete]
-        .map(id => allAccountTxns.find(x => x.id === id))
-        .filter(x => x?.kind === 'txn')
-        .map(x => x.id.replace(/^txn-/, '').replace(/-to$/, ''))
-    )
-    const nextBook = catIdsToDelete.size > 0
-      ? { ...book, txns: txns.filter(t => !catIdsToDelete.has(t.id)) }
-      : undefined
+    for (const x of removed) nextAccounts = applyAccountDelta(nextAccounts, x.accountId, x.subAccountId, -signedAmount(x))
+    let nextAccountTxns = allAccountTxns.filter(x => !removedIds.has(x.id))
+    let vaultUpdate = { ...vault, accounts: nextAccounts }
 
     // Deleting a bucket-funded loan gives its still-unpaid part back to the bucket.
-    const bucketRefunds = [...toDelete]
-      .map(id => allAccountTxns.find(x => x.id === id))
-      .filter(x => x?.kind === 'credit' && x.bucket)
-    if (bucketRefunds.length) {
-      let vaultUpdate = { ...vault, accounts: nextAccounts, accountTxns: nextAccountTxns }
-      if (nextBook) vaultUpdate[currentBookId] = { ...book, ...nextBook }
-      for (const x of bucketRefunds) vaultUpdate = withBucketAdjust(vaultUpdate, x.bucket, accountLoanOutstanding(x))
-      persist(vaultUpdate)
-    } else {
-      persistBookAndAccounts({ bookId: currentBookId, nextAccounts, nextAccountTxns, nextBook })
+    for (const x of removed) {
+      if (x.kind === 'credit' && x.bucket) vaultUpdate = withBucketAdjust(vaultUpdate, x.bucket, accountLoanOutstanding(x))
     }
+    // Deleting a payback means that part of the loan is owed again.
+    const payback = findPayback([t, other].filter(Boolean), nextAccountTxns)
+    if (payback) {
+      const { loan } = payback
+      const nextLoan = withPayback(payback, null)
+      nextAccountTxns = nextAccountTxns.map(x => x.id === loan.id ? nextLoan : x)
+      if (loan.bucket) vaultUpdate = withBucketAdjust(vaultUpdate, loan.bucket, accountLoanOutstanding(loan) - accountLoanOutstanding(nextLoan))
+    }
+
+    persist({ ...vaultUpdate, accountTxns: nextAccountTxns })
     show('Deleted.')
   }
 
@@ -1176,7 +1029,7 @@ export function AppProvider({ children }) {
 
     // Controls
     ...vaultControls,
-    ...cloudGoogleControls,
+    ...backupControls,
     shiftMonth,
     formatMonthLabel,
 
@@ -1208,11 +1061,6 @@ export function AppProvider({ children }) {
     persist,
     persistBook,
     persistBookAndAccounts,
-
-    // Auth & Security
-    pin, setPin, pin2, setPin2,
-    handleSetPin, handleUnlock, handleReset,
-    handlePinToggle,
   }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

@@ -1,5 +1,5 @@
 import { computeAccountBalance } from '../money.js'
-import { computeEnvelopeSummary } from './envelopes.js'
+import { computeEnvelopeSummary, reimbursedTxn } from './envelopes.js'
 import { computeIncome } from './pipeline.js'
 
 // Explains the difference between the family accounts and the buckets, month by
@@ -33,14 +33,16 @@ function monthEnd(month) {
 function bucketEffects(txns, categories) {
   const effects = new Map()
   const byMonth = new Map()
+  const txnById = new Map(txns.map(t => [t.id, t]))
+  const isSpending = (t) => t.type === 'expense'
+    || ((t.type === 'allocation' || t.type === 'growth') && (categories?.[t.type] || []).includes(t.category))
   for (const t of txns) {
     const m = t.date.slice(0, 7)
     if (!byMonth.has(m)) byMonth.set(m, [])
     byMonth.get(m).push(t)
-    if (t.type === 'expense') effects.set(t.id, -num(t.amount))
-    else if ((t.type === 'allocation' || t.type === 'growth') && (categories?.[t.type] || []).includes(t.category)) {
-      effects.set(t.id, -num(t.amount))
-    }
+    const spent = reimbursedTxn(t, txnById)
+    if (isSpending(t)) effects.set(t.id, -num(t.amount))
+    else if (spent && isSpending(spent)) effects.set(t.id, num(t.amount))
   }
   for (const rows of byMonth.values()) {
     for (const r of computeIncome(rows).collectionRows) if (r.net > 0) effects.set(r.id, r.net)
@@ -59,7 +61,7 @@ function reasonFor({ account, bucket, txn, otherBookTxn, rows, accountName }) {
       return `Recorded against ${accountName(txn.accountId)}, with no entry in a chosen family account this month`
     }
     if (bucket === 0) {
-      if (txn.reimbursementOf) return 'Reimbursement: went into the account, not back to a bucket'
+      if (txn.reimbursementOf) return 'Reimbursement for an expense that was deleted, so no bucket got it back'
       if (txn.type === 'collection') return 'Income still waiting for its compliance amount'
       if (txn.type === 'income') return 'Income not shared to buckets, because this month also has Collections'
       return 'Its bucket is missing, or the account entry has a different month'

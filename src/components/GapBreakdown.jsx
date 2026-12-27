@@ -18,7 +18,7 @@ export function GapBreakdown({ data, viewedMonth, formatMonthLabel, onOpenAccoun
 
   return (
     <div className="modalBackdrop" onClick={onClose}>
-      <div className="modalCard" onClick={e => e.stopPropagation()} style={{ maxHeight: '72vh', overflowY: 'auto', marginBottom: 80 }}>
+      <div className="modalCard" onClick={e => e.stopPropagation()}>
         <div className="modalTitle">Gap month by month</div>
         <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>
           Entries that changed your accounts and buckets by different amounts. A plus means accounts went up more than buckets.

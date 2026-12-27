@@ -2,7 +2,7 @@ import React from 'react'
 import { useAppContext } from '../context/AppContext'
 
 export default function GeneralSettings({ onClose }) {
-  const { settings, updateSettings, handlePinToggle, txns, accounts, handleLoadDemo, show } = useAppContext()
+  const { settings, updateSettings, handlePinToggle, show } = useAppContext()
 
   return (
     <div className="subPageOverlay">
@@ -45,22 +45,6 @@ export default function GeneralSettings({ onClose }) {
               />
               <span className="toggleTrack" />
             </label>
-          </div>
-
-          <div className="hr" />
-
-          <div className="row" style={{ padding: '16px 0' }}>
-            <button
-              className="btn"
-              onClick={handleLoadDemo}
-              disabled={txns.length > 0 || accounts.length > 0}
-              style={{ width: '100%', opacity: (txns.length > 0 || accounts.length > 0) ? 0.5 : 1 }}
-            >
-              {txns.length > 0 || accounts.length > 0 ? 'Demo Data (Ledger not empty)' : 'Load Demo Data'}
-            </button>
-          </div>
-          <div className="small" style={{ marginTop: 4, textAlign: 'center' }}>
-            Demo data will overwrite your current ledger. Only available on empty ledgers.
           </div>
         </div>
       </div>

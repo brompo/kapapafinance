@@ -7,6 +7,7 @@ import { todayISO, monthsBetween, daysBetween, calculateAssetMetrics, monthKey, 
 import {
   SEED_KEY, PIN_FLOW_KEY, DEFAULT_TAB
 } from '../constants.js'
+import { findPairedEntry } from '../utils/pairedEntries.js'
 import { adjustOpening, accountLoanOutstanding } from '../utils/bucketLoans.js'
 import { useVault } from '../hooks/useVault.js'
 import { useGoogleDrive } from '../hooks/useGoogleDrive.js'
@@ -1045,15 +1046,46 @@ export function AppProvider({ children }) {
     const original = allAccountTxns.find(t => t.id === id)
     if (!original) return
 
-    const next = { ...original, ...fields }
+    // Transfers, loans and paybacks are saved as two entries, one per account. The
+    // other side is edited with this one so the amounts and dates can't drift apart.
+    const { otherAccountId, otherSubAccountId, ...ownFields } = fields
+    const other = findPairedEntry(original, allAccountTxns)
+    const next = { ...original, ...ownFields }
+    let nextOther = null
+    if (other) {
+      const accountId = otherAccountId || other.accountId
+      nextOther = {
+        ...other,
+        amount: next.amount,
+        date: next.date,
+        ...(other.note === original.note && { note: next.note }),
+        accountId,
+        subAccountId: otherAccountId ? (otherSubAccountId || null) : other.subAccountId,
+      }
+      // Each side keeps pointing at the account on the other side.
+      const linkTo = (entry, linked) => {
+        if (entry.relatedAccountId) entry.relatedAccountId = linked.accountId
+        if (entry.creditToAccountId) {
+          entry.creditToAccountId = linked.accountId
+          entry.creditToSubAccountId = linked.subAccountId || null
+        }
+      }
+      linkTo(next, nextOther)
+      linkTo(nextOther, next)
+    }
 
     const oldDelta = original.direction === 'in' ? Number(original.amount || 0) : -Number(original.amount || 0)
     const newDelta = next.direction === 'in' ? Number(next.amount || 0) : -Number(next.amount || 0)
 
     let nextAccounts = applyAccountDelta(allAccounts, original.accountId, original.subAccountId, -oldDelta)
     nextAccounts = applyAccountDelta(nextAccounts, next.accountId, next.subAccountId, newDelta)
+    if (nextOther) {
+      const signed = (t) => t.direction === 'in' ? Number(t.amount || 0) : -Number(t.amount || 0)
+      nextAccounts = applyAccountDelta(nextAccounts, other.accountId, other.subAccountId, -signed(other))
+      nextAccounts = applyAccountDelta(nextAccounts, nextOther.accountId, nextOther.subAccountId, signed(nextOther))
+    }
 
-    const nextAccountTxns = allAccountTxns.map(t => t.id === id ? next : t)
+    const nextAccountTxns = allAccountTxns.map(t => t.id === id ? next : t.id === other?.id ? nextOther : t)
 
     // If this entry is linked to a book transaction, sync date/amount/note there too
     let nextBook

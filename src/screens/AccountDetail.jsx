@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
 import { fmtTZS, fmtCompact, calculateAssetMetrics, calculateSavingsMetrics, calculateBucketSpentYTD, todayISO } from "../money.js";
 import { accountHoldingResult } from "../utils/returns";
+import { findPairedEntry } from "../utils/pairedEntries";
 import { useAppContext } from "../context/AppContext";
 
 function formatDay(dateStr) {
@@ -225,6 +226,8 @@ export default function AccountDetail({
   const [editTxnDate, setEditTxnDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [editTxnAccountId, setEditTxnAccountId] = useState("");
   const [editTxnSubAccountId, setEditTxnSubAccountId] = useState(null);
+  const [editOtherAccountId, setEditOtherAccountId] = useState("");
+  const [editOtherSubAccountId, setEditOtherSubAccountId] = useState(null);
   const [editCreditRate, setEditCreditRate] = useState("");
   const [editCreditType, setEditCreditType] = useState("simple");
   const [editReceiveDate, setEditReceiveDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -319,6 +322,9 @@ export default function AccountDetail({
     setEditTxnDate(t.date || new Date().toISOString().slice(0, 10));
     setEditTxnAccountId(t.accountId || "");
     setEditTxnSubAccountId(t.subAccountId || null);
+    const other = findPairedEntry(t, accountTxns);
+    setEditOtherAccountId(other?.accountId || "");
+    setEditOtherSubAccountId(other?.subAccountId || null);
     if (t.kind === "credit") {
       setEditCreditRate(t.creditRate || "");
       setEditCreditType(t.creditType || "simple");
@@ -1001,6 +1007,43 @@ export default function AccountDetail({
   }
 
 
+  // The other account of a transfer or loan, when money left one and reached the
+  // other. Its account can be changed from either side.
+  const otherSide = (() => {
+    const other = selectedTxn && findPairedEntry(selectedTxn, accountTxns);
+    return other && other.direction !== selectedTxn.direction ? other : null;
+  })();
+
+  function renderEditAccountField(label, accountId, setAccountId, subId, setSubId) {
+    const subsOf = (id) => {
+      const subs = accounts.find(a => a.id === id)?.subAccounts;
+      return Array.isArray(subs) ? subs : [];
+    };
+    const subs = subsOf(accountId);
+    return (
+      <React.Fragment key={label}>
+        <div className="field">
+          <label>{label}</label>
+          <select value={accountId} onChange={(e) => {
+            setAccountId(e.target.value);
+            setSubId(subsOf(e.target.value)[0]?.id || null);
+          }}>
+            {accounts.filter(a => !a.archived || a.id === accountId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
+        {subs.length > 0 && (
+          <div className="field">
+            <label>Sub-account</label>
+            <select value={subId || ""} onChange={(e) => setSubId(e.target.value)}>
+              {!subs.some(s => s.id === subId) && <option value="">Unallocated</option>}
+              {subs.map(s => <option key={s.id} value={s.id}>{s.name || 'Sub-account'}</option>)}
+            </select>
+          </div>
+        )}
+      </React.Fragment>
+    );
+  }
+
   function handleSaveTxnEdit() {
     if (!selectedTxn) return;
     const amt = Number(editTxnAmount || 0);
@@ -1015,6 +1058,11 @@ export default function AccountDetail({
         return;
       }
     }
+    if (otherSide && editOtherAccountId === editTxnAccountId && (editOtherSubAccountId || null) === (editTxnSubAccountId || null)) {
+      setError("Choose two different accounts.");
+      return;
+    }
+    const otherFields = otherSide ? { otherAccountId: editOtherAccountId, otherSubAccountId: editOtherSubAccountId } : {};
     setError("");
     if (selectedTxn.kind === "credit") {
       const txnDate = editReceiveDate || selectedTxn.date;
@@ -1024,6 +1072,7 @@ export default function AccountDetail({
         date: txnDate,
         accountId: editTxnAccountId,
         subAccountId: editTxnSubAccountId,
+        ...otherFields,
         creditRate: Number(editCreditRate || 0),
         creditType: editCreditType,
         receiveDate: txnDate,
@@ -1038,7 +1087,8 @@ export default function AccountDetail({
         note: editTxnNote || "",
         date: editTxnDate || selectedTxn.date,
         accountId: editTxnAccountId,
-        subAccountId: editTxnSubAccountId
+        subAccountId: editTxnSubAccountId,
+        ...otherFields
       });
     }
     setSelectedTxn(null);
@@ -1892,36 +1942,20 @@ export default function AccountDetail({
         {
           selectedTxn && (
             <div className="modalBackdrop" onClick={() => setSelectedTxn(null)}>
-              <div className="modalCard" onClick={(e) => e.stopPropagation()}>
+              <div className="modalCard" onClick={(e) => e.stopPropagation()} style={{ maxHeight: 'calc(100% - 100px)', overflowY: 'auto', marginBottom: 80 }}>
                 <div className="modalTitle" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>{selectedTxn.kind === "credit" ? (effectiveType === 'loan' ? "Edit Loan" : "Edit Credit") : "Transaction"}</span>
+                  <span>{selectedTxn.kind === "credit" ? (effectiveType === 'loan' ? "Edit Loan" : "Edit Credit") : otherSide && selectedTxn.kind === 'txn' && otherSide.kind === 'txn' ? "Transfer" : "Transaction"}</span>
                   <button className="iconBtn" type="button" onClick={() => setSelectedTxn(null)} style={{ fontSize: 18 }}>✕</button>
                 </div>
 
                 <div className="accQuickForm">
-                  <div className="field">
-                    <label>Account</label>
-                    <select value={editTxnAccountId} onChange={(e) => {
-                      setEditTxnAccountId(e.target.value);
-                      const acct = accounts.find(a => a.id === e.target.value);
-                      const subs = Array.isArray(acct?.subAccounts) ? acct.subAccounts : [];
-                      setEditTxnSubAccountId(subs.length > 0 ? subs[0].id : null);
-                    }}>
-                      {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </div>
                   {(() => {
-                    const acct = accounts.find(a => a.id === editTxnAccountId);
-                    const subs = Array.isArray(acct?.subAccounts) ? acct.subAccounts : [];
-                    if (subs.length === 0) return null;
-                    return (
-                      <div className="field">
-                        <label>Sub-account</label>
-                        <select value={editTxnSubAccountId || ""} onChange={(e) => setEditTxnSubAccountId(e.target.value)}>
-                          {subs.map(s => <option key={s.id} value={s.id}>{s.name || 'Sub-account'}</option>)}
-                        </select>
-                      </div>
-                    );
+                    const own = (label) => renderEditAccountField(label, editTxnAccountId, setEditTxnAccountId, editTxnSubAccountId, setEditTxnSubAccountId);
+                    const other = (label) => renderEditAccountField(label, editOtherAccountId, setEditOtherAccountId, editOtherSubAccountId, setEditOtherSubAccountId);
+                    if (!otherSide) return own("Account");
+                    return selectedTxn.direction === 'out'
+                      ? [own("From account"), other("To account")]
+                      : [other("From account"), own("To account")];
                   })()}
                   <div className="field">
                     <label>Amount (TZS)</label>

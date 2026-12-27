@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.18",
+        date: "2026-12-27",
+        changes: [
+            'Tapping a transfer in an account now shows both the From and To accounts, and you can change either one. Changing the amount or date of a transfer, loan or payback now updates both accounts; before, only the account you were in changed.',
+        ]
+    },
+    {
         version: "4.3.17",
         date: "2026-12-27",
         changes: [

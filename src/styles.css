@@ -49,6 +49,29 @@ a {
   color: inherit
 }
 
+/* App frame: only .mainContent scrolls, never the page itself. The transform
+   makes .appContainer, not the browser's viewport, what position: fixed
+   children are placed against, because iOS can leave the viewport
+   keyboard-sized after typing (see useAppShell). */
+.appShell,
+.appShell body {
+  overflow: hidden;
+}
+
+.appContainer {
+  position: relative;
+  height: 100vh;
+  height: var(--app-height, 100dvh);
+  overflow: hidden;
+  transform: translateZ(0);
+}
+
+.mainContent {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .container {
   max-width: 980px;
   margin: 0 auto;

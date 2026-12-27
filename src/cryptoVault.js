@@ -1,6 +1,8 @@
 // Local-only encrypted vault using WebCrypto (AES-GCM) and PBKDF2.
 // Practical privacy layer (local-only). No server.
 
+import { PIN_FLOW_KEY } from './constants.js'
+
 const LS_META = 'lf_meta_v1'
 const LS_VAULT = 'lf_vault_v1'
 const LS_VAULT_PLAIN = 'lf_vault_plain_v1'
@@ -56,57 +58,74 @@ async function deriveKey(pin, saltB64, iterations){
   )
 }
 
+async function encryptPayload(pin, meta, payload){
+  const key = await deriveKey(pin, meta.saltB64, meta.iterations || 200_000)
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const plainBuf = new TextEncoder().encode(JSON.stringify(payload))
+  const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBuf)
+  return { ivB64: b64encode(iv), ctB64: b64encode(ctBuf) }
+}
+
+// Throws when the PIN is wrong.
+async function decryptPayload(pin, meta, raw){
+  const key = await deriveKey(pin, meta.saltB64, meta.iterations || 200_000)
+  const iv = new Uint8Array(b64decode(raw.ivB64))
+  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, b64decode(raw.ctB64))
+  return JSON.parse(new TextDecoder().decode(plainBuf))
+}
+
 export function hasPin(){
   const meta = getMeta()
   return !!(meta && meta.saltB64 && meta.verifierB64)
 }
 
-export async function setNewPin(pin){
-  if (!pin || pin.length < 4) throw new Error('PIN must be at least 4 characters.')
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const iterations = 200_000
+// Whether the encrypted copy is the live one. The single place that decides which
+// copy the app opens, saves and backs up, so those can never disagree.
+export function isPinActive(){
+  if (!hasPin()) return false
+  const flag = localStorage.getItem(PIN_FLOW_KEY)
+  if (flag !== null) return flag === 'true'
+  return !!getVaultRaw() && !getVaultPlainRaw()
+}
 
-  const enc = new TextEncoder()
+// Moves the data given from the open copy to an encrypted one. Everything is
+// encrypted and read back before anything on the device is replaced.
+export async function lockWithPin(pin, payload){
+  if (!pin || pin.length < 4) throw new Error('PIN must be at least 4 characters.')
+  await flushPendingWrites()
+  const salt = crypto.getRandomValues(new Uint8Array(16))
   const verifier = await crypto.subtle.digest('SHA-256', new Uint8Array([
-    ...enc.encode(pin),
+    ...new TextEncoder().encode(pin),
     ...salt
   ]))
+  const meta = { saltB64: b64encode(salt), verifierB64: b64encode(verifier), iterations: 200_000 }
+  const raw = await encryptPayload(pin, meta, payload)
+  const check = await decryptPayload(pin, meta, raw)
+  if (JSON.stringify(check) !== JSON.stringify(payload)) throw new Error('Could not encrypt your data. Nothing was changed.')
 
-  setMeta({
-    saltB64: b64encode(salt),
-    verifierB64: b64encode(verifier),
-    iterations
-  })
+  // The flag goes last: until then the app still opens the unencrypted copy.
+  setMeta(meta)
+  setVaultRaw(raw)
+  localStorage.setItem(PIN_FLOW_KEY, 'true')
+  localStorage.removeItem(LS_VAULT_PLAIN)
+}
 
-  // initialize empty vault object — normalizeVault() fills in the real shape on next load
-  await saveVault(pin, { settings: { pinLockEnabled: false } })
+// Back to an unencrypted copy. Takes the data that is already unlocked.
+export async function unlockForGood(payload){
+  await flushPendingWrites()
+  saveVaultPlain(payload)
+  localStorage.setItem(PIN_FLOW_KEY, 'false')
+  localStorage.removeItem(LS_META)
+  localStorage.removeItem(LS_VAULT)
 }
 
 export async function loadVault(pin){
   const meta = getMeta()
   if (!meta) throw new Error('No PIN set.')
-  const key = await deriveKey(pin, meta.saltB64, meta.iterations || 200_000)
-
   const raw = getVaultRaw()
   if (!raw) return { txns: [], accounts: [] }
-
-  const iv = new Uint8Array(b64decode(raw.ivB64))
-  const ciphertext = b64decode(raw.ctB64)
-
-  const plainBuf = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv },
-    key,
-    ciphertext
-  )
-
-  const text = new TextDecoder().decode(plainBuf)
-  const data = JSON.parse(text)
-
-  // support older array vaults
-  if (Array.isArray(data)) return data
-
-  // return as-is; normalization happens in App
-  return data
+  // returned as-is; normalization happens in App
+  return decryptPayload(pin, meta, raw)
 }
 
 // A PWA update can swap the service worker and reload the page mid-session
@@ -128,24 +147,17 @@ export async function flushPendingWrites(){
   }
 }
 
+// Saves run one after another: encrypting takes a moment, and two at once could
+// finish out of order and leave the older data on the device.
+let lastWrite = Promise.resolve()
+
 export async function saveVault(pin, payload){
-  const write = (async () => {
+  const write = lastWrite.catch(() => {}).then(async () => {
     const meta = getMeta()
     if (!meta) throw new Error('No PIN set.')
-    const key = await deriveKey(pin, meta.saltB64, meta.iterations || 200_000)
-
-    const iv = crypto.getRandomValues(new Uint8Array(12))
-    const plainText = JSON.stringify(payload)
-    const plainBuf = new TextEncoder().encode(plainText)
-
-    const ctBuf = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv },
-      key,
-      plainBuf
-    )
-
-    setVaultRaw({ ivB64: b64encode(iv), ctB64: b64encode(ctBuf) })
-  })()
+    setVaultRaw(await encryptPayload(pin, meta, payload))
+  })
+  lastWrite = write
   pendingWrites.add(write)
   try {
     await write
@@ -163,43 +175,39 @@ export function saveVaultPlain(payload){
   setVaultPlainRaw(payload)
 }
 
-export function resetPlainVault(){
-  localStorage.removeItem(LS_VAULT_PLAIN)
-}
-
-export function exportEncryptedBackup(){
-  const meta = localStorage.getItem(LS_META)
-  const vault = localStorage.getItem(LS_VAULT)
-  const plain = localStorage.getItem(LS_VAULT_PLAIN)
-  return JSON.stringify(
-    { 
-      meta: meta ? JSON.parse(meta) : null, 
-      vault: vault ? JSON.parse(vault) : null,
-      plain: plain ? JSON.parse(plain) : null
-    },
-    null,
-    2
-  )
-}
-
-export function importEncryptedBackup(jsonText){
-  const obj = JSON.parse(jsonText)
-  if (!obj || typeof obj !== 'object') throw new Error('Invalid backup file.')
-  const hasEncrypted = obj.meta && obj.vault;
-  const hasPlain = obj.plain;
-  if (!hasEncrypted && !hasPlain) throw new Error('Backup missing required data.')
-  
-  if (hasEncrypted) {
-    localStorage.setItem(LS_META, JSON.stringify(obj.meta))
-    localStorage.setItem(LS_VAULT, JSON.stringify(obj.vault))
+// The live copy only, as text. With a PIN the data stays encrypted by it. Without
+// one the backup is readable, so the Google sign-in is left out of it.
+export function exportBackup(){
+  const createdAt = new Date().toISOString()
+  if (isPinActive()) {
+    return JSON.stringify({ app: 'kapapa-finance', createdAt, meta: getMeta(), vault: getVaultRaw() }, null, 2)
   }
-  if (hasPlain) {
-    localStorage.setItem(LS_VAULT_PLAIN, JSON.stringify(obj.plain))
+  const { cloudBackup, ...settings } = getVaultPlainRaw()?.settings || {}
+  return JSON.stringify({ app: 'kapapa-finance', createdAt, plain: { ...getVaultPlainRaw(), settings } }, null, 2)
+}
+
+export function parseBackup(text){
+  let obj = null
+  try { obj = JSON.parse(text) } catch { /* reported below */ }
+  const hasEncrypted = !!(obj?.meta?.saltB64 && obj?.vault?.ctB64)
+  const hasPlain = !!obj?.plain && typeof obj.plain === 'object'
+  if (!hasEncrypted && !hasPlain) throw new Error('This is not a Kapapa Finance backup.')
+  return { needsPin: !hasPlain, meta: obj.meta, vault: obj.vault, plain: obj.plain }
+}
+
+// The data inside a parsed backup. Reads only; nothing on the device changes.
+export async function openBackup(backup, pin){
+  if (!backup.needsPin) return backup.plain
+  try {
+    return await decryptPayload(pin, backup.meta, backup.vault)
+  } catch {
+    throw new Error('Wrong PIN for this backup.')
   }
 }
 
-export async function resetAll(){
+export function resetAll(){
   localStorage.removeItem(LS_META)
   localStorage.removeItem(LS_VAULT)
   localStorage.removeItem(LS_VAULT_PLAIN)
+  localStorage.removeItem(PIN_FLOW_KEY)
 }

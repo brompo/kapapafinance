@@ -1,13 +1,14 @@
-import { useState } from 'react';
-import { loadVault, loadVaultPlain, saveVault, saveVaultPlain, hasPin, setNewPin } from '../cryptoVault.js';
-import { PIN_FLOW_KEY, SEED_KEY } from '../constants.js';
+import { useRef, useState } from 'react';
+import { loadVault, saveVault, saveVaultPlain, isPinActive, lockWithPin, unlockForGood, resetAll } from '../cryptoVault.js';
+import { SEED_KEY } from '../constants.js';
 import { resolveDefaultTab, BOOK_IDS } from '../utils/ledger.js';
+
+const WIPE_WARNING = 'This deletes every account and entry on this device, and it can\'t be undone unless you have a backup file. Delete everything?'
 
 export function useVault({
   setStage,
   setTab,
   show,
-  setSelectedCategory,
   isVaultEmpty,
   normalizeVault,
   vault,
@@ -16,67 +17,61 @@ export function useVault({
   const [pin, setPin] = useState('');
   const [pin2, setPin2] = useState('');
 
-  const settings = vault.settings || { pinLockEnabled: false };
+  // The newest data, also inside work that started before the last save (a backup
+  // upload, say), so finishing it can't write older data over newer.
+  const vaultRef = useRef(vault)
+  vaultRef.current = vault
+
   const allAccounts = vault.accounts || [];
   const allAccountTxns = vault.accountTxns || [];
 
   async function handlePinToggle(nextEnabled) {
     if (nextEnabled) {
-      if (!hasPin()) {
-        setStage('setpin')
-        show('Set a PIN to enable lock.')
-        return
-      }
-      const entered = pin || prompt('Enter your PIN to enable lock')
-      if (!entered) return
-      try {
-        const data = normalizeVault(loadVaultPlain())
-        const nextVault = { ...data, settings: { ...settings, pinLockEnabled: true } }
-        setPin(entered)
-        setVaultState(nextVault)
-        await saveVault(entered, nextVault)
-        localStorage.setItem(PIN_FLOW_KEY, 'true')
-        show('PIN lock enabled.')
-      } catch (e) {
-        show('Could not enable PIN lock.')
-      }
+      setPin('')
+      setPin2('')
+      setStage('setpin')
       return
     }
-
-    const entered = pin || (hasPin() ? prompt('Enter your PIN to disable lock') : '')
-    if (hasPin() && !entered) return
+    // The app is already unlocked here, so the data in memory is the data to keep.
     try {
-      const data = hasPin() ? normalizeVault(await loadVault(entered)) : normalizeVault(loadVaultPlain())
-      const nextVault = { ...data, settings: { ...settings, pinLockEnabled: false } }
-      saveVaultPlain(nextVault)
+      const nextVault = { ...vaultRef.current, settings: { ...vaultRef.current.settings, pinLockEnabled: false } }
+      await unlockForGood(nextVault)
       setVaultState(nextVault)
-      localStorage.setItem(PIN_FLOW_KEY, 'false')
-      setStage('app')
-      setTab(resolveDefaultTab(nextVault))
+      setPin('')
       show('PIN lock disabled.')
-    } catch (e) {
+    } catch {
       show('Could not disable PIN lock.')
     }
   }
 
-  async function handleSetPin() {
+  function goToApp(data) {
+    setPin2('')
+    setStage('app')
+    setTab(resolveDefaultTab(data))
+  }
+
+  function cancelSetPin() {
+    setPin('')
+    goToApp(vaultRef.current)
+  }
+
+  function handleSetPinNext() {
+    if (!pin || pin.length < 4) return show('PIN must be at least 4 digits/characters.')
+    setPin2('')
+    setStage('setpin2')
+  }
+
+  async function handleSetPinConfirm() {
+    if (pin !== pin2) {
+      setPin2('')
+      return show('PINs do not match.')
+    }
     try {
-      if (!pin || pin.length < 4) return show('PIN must be at least 4 digits/characters.')
-      if (pin !== pin2) return show('PINs do not match.')
-      await setNewPin(pin)
-
-      let data = normalizeVault(await loadVault(pin))
-      if (!localStorage.getItem(SEED_KEY) && isVaultEmpty(data)) {
-        localStorage.setItem(SEED_KEY, '0')
-      }
-      data = { ...data, settings: { ...data.settings, pinLockEnabled: true } }
-      await saveVault(pin, data)
-      localStorage.setItem(PIN_FLOW_KEY, 'true')
+      const data = { ...vaultRef.current, settings: { ...vaultRef.current.settings, pinLockEnabled: true } }
+      await lockWithPin(pin, data)
       setVaultState(data)
-
-      setStage('app')
-      setTab(resolveDefaultTab(data))
-      show('PIN set. Vault created.')
+      goToApp(data)
+      show('PIN lock enabled.')
     } catch (e) {
       show(e.message || 'Failed to set PIN.')
     }
@@ -89,16 +84,18 @@ export function useVault({
         localStorage.setItem(SEED_KEY, '0')
       }
       data = { ...data, settings: { ...data.settings, pinLockEnabled: true } }
-      await saveVault(pin, data)
-      localStorage.setItem(PIN_FLOW_KEY, 'true')
       setVaultState(data)
-
-      setStage('app')
-      setTab(resolveDefaultTab(data))
+      goToApp(data)
       show('Unlocked.')
-    } catch (e) {
+    } catch {
       show('Wrong PIN or vault corrupted.')
     }
+  }
+
+  // Writes to whichever copy is live: encrypted with a PIN, plain without.
+  async function save(nextVault) {
+    if (isPinActive()) await saveVault(pin, nextVault)
+    else saveVaultPlain(nextVault)
   }
 
   async function persist(nextVault) {
@@ -106,27 +103,72 @@ export function useVault({
 
     // Safety Lock: Prevent overwriting a populated vault with an empty one
     const hasTxns = (v) => BOOK_IDS.some(id => v?.[id]?.txns?.length > 0)
-    const currentHasData = (vault?.accounts?.length > 0 || hasTxns(vault))
+    const current = vaultRef.current
+    const currentHasData = (current?.accounts?.length > 0 || hasTxns(current))
     const nextIsEmpty = (!nextVault?.accounts?.length && !hasTxns(nextVault))
 
     if (currentHasData && nextIsEmpty) {
-      console.error('CRITICAL: Attempted to save an empty vault over an existing one. BLOCKED.', { current: vault, next: nextVault })
+      console.error('CRITICAL: Attempted to save an empty vault over an existing one. BLOCKED.')
       show('Data Safety: Save Blocked (Empty state detected)')
       return
     }
 
+    vaultRef.current = nextVault
     setVaultState(nextVault)
     try {
-      const pinFlowEnabled = localStorage.getItem(PIN_FLOW_KEY) !== 'false'
-      if (pinFlowEnabled) await saveVault(pin, nextVault)
-      else saveVaultPlain(nextVault)
-    } catch (e) {
+      await save(nextVault)
+    } catch {
       show('Could not save (are you locked?)')
     }
   }
 
+  // Puts a backup's data in place of what is here now. It is saved first, so a
+  // failure leaves the current data as it was. This device's own PIN lock and
+  // Google Drive connection stay.
+  async function replaceVault(data) {
+    const { cloudBackup } = vaultRef.current.settings || {}
+    const nextVault = {
+      ...data,
+      settings: { ...data.settings, pinLockEnabled: isPinActive(), cloudBackup }
+    }
+    await save(nextVault)
+    vaultRef.current = nextVault
+    setVaultState(nextVault)
+  }
+
+  // Empties accounts, entries and categories. Settings and the PIN stay.
+  async function handleReset() {
+    if (!window.confirm(WIPE_WARNING)) return
+    try {
+      await replaceVault({ ...normalizeVault(null), settings: vaultRef.current.settings })
+      show('Reset complete.')
+    } catch {
+      show('Could not reset.')
+    }
+  }
+
+  // Back to a new install. Also the way out for a forgotten PIN.
+  function handleWipeAll() {
+    if (!window.confirm(WIPE_WARNING)) return
+    resetAll()
+    localStorage.removeItem(SEED_KEY)
+    setPin('')
+    setPin2('')
+    const empty = normalizeVault(null)
+    vaultRef.current = empty
+    setVaultState(empty)
+    setStage('landing')
+    show('All data cleared.')
+  }
+
   function updateSettings(next) {
-    persist({ ...vault, settings: next })
+    return persist({ ...vault, settings: next })
+  }
+
+  // For work that finishes later: `change` gets the settings as they are then.
+  function patchSettings(change) {
+    const current = vaultRef.current
+    return persist({ ...current, settings: change(current.settings || {}) })
   }
 
   function persistBook(bookId, nextBook, nextClients) {
@@ -151,10 +193,16 @@ export function useVault({
     pin2, setPin2,
 
     handlePinToggle,
-    handleSetPin,
+    handleSetPinNext,
+    handleSetPinConfirm,
+    cancelSetPin,
     handleUnlock,
+    handleReset,
+    handleWipeAll,
     persist,
+    replaceVault,
     updateSettings,
+    patchSettings,
     persistBook,
     persistBookAndAccounts,
 

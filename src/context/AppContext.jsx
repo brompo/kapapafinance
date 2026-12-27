@@ -5,13 +5,13 @@ import {
 import { collectionStatus } from '../utils/pipeline.js'
 import { todayISO, monthsBetween, daysBetween, calculateAssetMetrics, monthKey, fmtTZS } from '../money.js'
 import {
-  SEED_KEY, PIN_FLOW_KEY, DEFAULT_TAB
+  DEFAULT_TAB
 } from '../constants.js'
 import { findPairedEntry } from '../utils/pairedEntries.js'
 import { adjustOpening, accountLoanOutstanding } from '../utils/bucketLoans.js'
 import { useVault } from '../hooks/useVault.js'
-import { useGoogleDrive } from '../hooks/useGoogleDrive.js'
-import { loadVaultPlain, exportEncryptedBackup, importEncryptedBackup, resetAll, hasPin } from '../cryptoVault.js'
+import { useBackups } from '../hooks/useBackups.js'
+import { loadVaultPlain, isPinActive } from '../cryptoVault.js'
 
 const AppContext = createContext()
 
@@ -45,7 +45,6 @@ export function AppProvider({ children }) {
     setStage,
     setTab,
     show,
-    setSelectedCategory: handleSelectCategory,
     isVaultEmpty,
     normalizeVault,
     vault,
@@ -57,8 +56,7 @@ export function AppProvider({ children }) {
     console.log('AppContext: Starting initialization...')
     async function init() {
       try {
-        const isPinned = localStorage.getItem(PIN_FLOW_KEY) === 'true'
-        if (isPinned && hasPin()) {
+        if (isPinActive()) {
           setStage('unlock')
           return
         }
@@ -83,37 +81,23 @@ export function AppProvider({ children }) {
   }, [])
 
   const {
-    handleSetPin,
-    handleUnlock,
-    handlePinToggle,
     persist,
     persistBook: persistBookRaw,
     persistBookAndAccounts: persistBookAndAccountsRaw,
     updateSettings,
+    patchSettings,
+    replaceVault,
     allAccounts,
-    allAccountTxns,
-    pin, setPin, pin2, setPin2
+    allAccountTxns
   } = vaultControls
 
-  const cloudGoogleControls = useGoogleDrive({
-    vault,
-    setVaultState,
-    show,
-    normalizeVault,
+  const backupControls = useBackups({
+    stage,
     settings: vault.settings || {},
-    updateSettings,
-    persist,
-    setTab,
-    DEFAULT_TAB,
-    setStage
+    patchSettings,
+    replaceVault,
+    show
   })
-
-  function handleReset() {
-    if (window.confirm('Wipe all data and reset?')) {
-      resetAll()
-      setStage('landing')
-    }
-  }
 
   // Which book (transaction / flow) the current tab operates on. Transaction
   // is the default/fallback for every tab that isn't Flow itself (Accounts,
@@ -1208,7 +1192,7 @@ export function AppProvider({ children }) {
 
     // Controls
     ...vaultControls,
-    ...cloudGoogleControls,
+    ...backupControls,
     shiftMonth,
     formatMonthLabel,
 
@@ -1240,11 +1224,6 @@ export function AppProvider({ children }) {
     persist,
     persistBook,
     persistBookAndAccounts,
-
-    // Auth & Security
-    pin, setPin, pin2, setPin2,
-    handleSetPin, handleUnlock, handleReset,
-    handlePinToggle,
   }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

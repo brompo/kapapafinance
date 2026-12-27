@@ -47,7 +47,7 @@ export function SettingsScreen() {
             <div className="stgRowIcon">⚙️</div>
             <div className="stgRowBody">
               <div className="stgRowText">General</div>
-              <div className="stgRowSub">PIN lock, resets, demo data</div>
+              <div className="stgRowSub">PIN lock, required account</div>
             </div>
             <div className="stgChevron">›</div>
           </button>
@@ -122,7 +122,7 @@ export function SettingsScreen() {
             <div className="stgRowIcon">💾</div>
             <div className="stgRowBody">
               <div className="stgRowText">Backup & Restore</div>
-              <div className="stgRowSub">Cloud sync, export/import</div>
+              <div className="stgRowSub">Backup file, Google Drive, reset</div>
             </div>
             <div className="stgChevron">›</div>
           </button>

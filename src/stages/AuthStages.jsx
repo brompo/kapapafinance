@@ -3,7 +3,8 @@ import { useAppContext } from '../context/AppContext'
 import { GlobalToast } from '../components/GlobalToast'
 
 export function PinStage({ mode }) {
-  const { handleSetPin, pin, setPin, pin2, setPin2 } = useAppContext()
+  const { handleSetPinNext, handleSetPinConfirm, cancelSetPin, setStage, pin, setPin, pin2, setPin2 } = useAppContext()
+  const isSet = mode === 'set'
 
   return (
     <div className="container" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -19,7 +20,7 @@ export function PinStage({ mode }) {
         <div className="pinTitle">{mode === 'confirm' ? 'Confirm PIN' : 'Set your PIN'}</div>
         <div className="pinHint">
           Your data is stored only on this device/browser and is encrypted using your PIN.
-          If you forget the PIN, there is no recovery (you can only reset).
+          If you forget the PIN, there is no recovery (you can only reset, which deletes your data).
         </div>
 
         {mode === 'set' ? (
@@ -34,8 +35,11 @@ export function PinStage({ mode }) {
           </div>
         )}
 
-        <button className="btn primary" onClick={handleSetPin} style={{ width: '100%', marginTop: 12 }}>
-          {mode === 'set' ? 'Next' : 'Create Vault'}
+        <button className="btn primary" onClick={isSet ? handleSetPinNext : handleSetPinConfirm} style={{ width: '100%', marginTop: 12 }}>
+          {isSet ? 'Next' : 'Turn On PIN Lock'}
+        </button>
+        <button className="btn" onClick={isSet ? cancelSetPin : () => setStage('setpin')} style={{ width: '100%', marginTop: 8 }}>
+          {isSet ? 'Not Now' : 'Back'}
         </button>
 
         <div className="small" style={{ marginTop: 20, textAlign: 'center' }}>
@@ -48,7 +52,7 @@ export function PinStage({ mode }) {
 }
 
 export function UnlockStage() {
-  const { pin, setPin, handleUnlock, handleReset } = useAppContext()
+  const { pin, setPin, handleUnlock, handleWipeAll } = useAppContext()
 
   return (
     <div className="container" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -67,7 +71,7 @@ export function UnlockStage() {
         </div>
         <div className="row" style={{ marginTop: 12 }}>
           <button className="btn primary" onClick={handleUnlock} style={{ flex: 1 }}>Unlock</button>
-          <button className="btn danger" onClick={handleReset} style={{ flex: 1 }}>Reset</button>
+          <button className="btn danger" onClick={handleWipeAll} style={{ flex: 1 }}>Reset</button>
         </div>
         <div className="small" style={{ marginTop: 20, textAlign: 'center' }}>
           Export/import is available after unlock (recommended).

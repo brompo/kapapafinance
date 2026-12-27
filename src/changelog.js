@@ -1,5 +1,13 @@
 export const CHANGELOG = [
     {
+        version: "4.3.17",
+        date: "2026-12-27",
+        changes: [
+            'On the Family page, under Your money, "See the gap month by month" lists the entries that moved your accounts without moving your buckets by the same amount, or the other way round, and why. Tap an entry to open its account.',
+            'Fixed editing a transaction removing transfers, opening balances and other account entries from account histories. Balances were kept, but past months could be wrong. Entries already removed are not brought back.',
+        ]
+    },
+    {
         version: "4.3.16",
         date: "2026-12-27",
         changes: [

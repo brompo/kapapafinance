@@ -1165,6 +1165,7 @@ export function AppProvider({ children }) {
     kpis,
     clients,
     settings: vault.settings || {},
+    transactionBookTxns: vault.transaction?.txns,
 
     // UI State
     selectedCategory, setSelectedCategory: handleSelectCategory,

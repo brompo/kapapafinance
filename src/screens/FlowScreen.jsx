@@ -5,6 +5,7 @@ import { computeIncome } from '../utils/pipeline'
 import { computeEnvelopeSummary } from '../utils/envelopes'
 import { planOpeningHeldIn, describeOpeningHeldIn } from '../utils/openingHeldIn'
 import { withGrowthPercentForMonth, getGrowthPercentForMonth, withBudgetForMonth, getUpkeepGoalPercentForMonth, withUpkeepGoalPercentForMonth } from '../utils/ledger'
+import { GapBreakdown } from '../components/GapBreakdown'
 import { TransactionDetail } from '../components/TransactionDetail'
 import { getOpenLoans, loanOutstanding, shiftOpening, bucketLoanTotals } from '../utils/bucketLoans'
 
@@ -463,7 +464,7 @@ export function FlowScreen() {
   const {
     formatMonthLabel, settings, updateSettings,
     txns, categories, categoryMeta, book, persistBook, show, setSelectedCategory,
-    accounts, accountTxns, groups, clients, updateTxn, delTxn, transferAccount, saveBucketOpening, setTab, setFocusAccountId
+    accounts, accountTxns, groups, clients, updateTxn, delTxn, transferAccount, saveBucketOpening, setTab, setFocusAccountId, transactionBookTxns
   } = useAppContext()
 
   // Budget/percent aren't transactions — they're just category settings — so
@@ -707,6 +708,7 @@ export function FlowScreen() {
   // against total of the ticked accounts (where it is). Which account holds which
   // bucket is deliberately not tracked — only the two totals need to match.
   const [showAccountPicker, setShowAccountPicker] = useState(false)
+  const [showGap, setShowGap] = useState(false)
   const [flowTab, setFlowTab] = useState('status') // 'status' | 'distribution'
   const [showBucketHistory, setShowBucketHistory] = useState(false)
   const closeBucket = () => { setBucketSel(null); setShowBucketHistory(false) }
@@ -1131,6 +1133,9 @@ export function FlowScreen() {
               {moneyPosition.difference !== 0 && (
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>Check the accounts you chose, entries with no account, and opening balances.</div>
               )}
+              <div style={{ marginTop: 10 }}>
+                <button className="miniBtn" type="button" onClick={() => setShowGap(true)}>See the gap month by month</button>
+              </div>
             </div>
           )}
 
@@ -1368,6 +1373,19 @@ export function FlowScreen() {
             )}
           </div>
         </div>
+      )}
+
+      {showGap && (
+        <GapBreakdown
+          viewedMonth={moneyPosition.asOf.slice(0, 7)}
+          formatMonthLabel={formatMonthLabel}
+          data={{
+            txns, otherTxns: transactionBookTxns, categories, categoryMeta, accounts, accountTxns, groups,
+            familyAccountIds: new Set(moneyPosition.places.map(p => p.id)), today: todayISO()
+          }}
+          onOpenAccount={id => { setShowGap(false); setFocusAccountId(id); setTab('accounts') }}
+          onClose={() => setShowGap(false)}
+        />
       )}
 
       {showAccountPicker && (

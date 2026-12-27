@@ -7,7 +7,7 @@ import { SettingsScreen } from './screens/SettingsScreen'
 import AccountsScreen from './screens/Accounts'
 import { FlowScreen } from './screens/FlowScreen'
 import BottomNav from './components/BottomNav'
-import { useKeyboardOpen } from './hooks/useKeyboardOpen'
+import { useAppShell } from './hooks/useAppShell'
 
 import { LandingStage, PinStage, UnlockStage } from './stages/AuthStages'
 
@@ -23,7 +23,7 @@ function VaultApp() {
     updateSettings
   } = useAppContext()
 
-  const keyboardOpen = useKeyboardOpen()
+  useAppShell()
 
   const navigateTab = (next) => {
     setSelectedCategory(null)
@@ -84,7 +84,7 @@ function VaultApp() {
         {tab === 'settings' && <SettingsScreen />}
       </main>
 
-      {!(selectedCategory && showAddForm) && !keyboardOpen && (
+      {!(selectedCategory && showAddForm) && (
         <BottomNav tab={tab} setTab={navigateTab} variant="light" />
       )}
       <GlobalToast />

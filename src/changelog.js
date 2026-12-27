@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.16",
+        date: "2026-12-27",
+        changes: [
+            'Another fix for the bottom menu bar getting stuck in the middle of the screen on iPhone after typing. The bar, pop-ups and floating buttons are now placed against the app\'s own full-height frame instead of the area iOS reports, which can stay keyboard-sized after the keyboard closes.',
+        ]
+    },
+    {
         version: "4.3.15",
         date: "2026-12-27",
         changes: [

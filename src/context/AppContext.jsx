@@ -236,8 +236,6 @@ export function AppProvider({ children }) {
     return allAccounts.find(a => a.id === idOrName || a.name === idOrName) || null
   }
 
-  const ledgerAccountIds = useMemo(() => new Set(accounts.map(a => a.id)), [accounts])
-
   function isInflowType(type) {
     return type === 'income' || type === 'collection'
   }
@@ -444,10 +442,11 @@ export function AppProvider({ children }) {
       })
     }
 
+    // Only this book's own entries are rebuilt below. Transfers, opening balances,
+    // adjustments and the other book's entries share kind 'txn' and must be kept.
+    const rebuiltIds = new Set(txns.flatMap(t => [`txn-${t.id}`, `txn-${t.id}-to`]))
     const nonTxnEntries = allAccountTxns.filter(t => t.kind !== 'txn')
-    const otherTxnEntries = allAccountTxns.filter(
-      t => t.kind === 'txn' && !ledgerAccountIds.has(t.accountId)
-    )
+    const otherTxnEntries = allAccountTxns.filter(t => t.kind === 'txn' && !rebuiltIds.has(t.id))
     const txnEntries = []
     nextTxns.forEach(t => {
       if (t.accountId) {
@@ -1166,6 +1165,7 @@ export function AppProvider({ children }) {
     kpis,
     clients,
     settings: vault.settings || {},
+    transactionBookTxns: vault.transaction?.txns,
 
     // UI State
     selectedCategory, setSelectedCategory: handleSelectCategory,

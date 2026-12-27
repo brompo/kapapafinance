@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import { useAppContext } from '../context/AppContext'
 import { todayISO, fmtTZS, fmtCompact, calculateAssetMetrics, uid } from '../money'
 import { CATEGORY_SUBS } from '../constants'
@@ -39,6 +40,16 @@ export function CategoryDetail({
   const [prevValue, setPrevValue] = useState('')
   const [operator, setOperator] = useState('')
   const [note, setNote] = useState('')
+  const [editingNote, setEditingNote] = useState(false)
+  const noteInputRef = useRef(null)
+  const openNote = () => {
+    // iOS only raises the keyboard if focus happens inside the tap itself, so
+    // the box has to be on the page before this handler returns.
+    flushSync(() => setEditingNote(true))
+    const el = noteInputRef.current
+    el?.focus({ preventScroll: true })
+    el?.setSelectionRange(el.value.length, el.value.length)
+  }
   // Flow (viewing a past period) can hand in an initialDate to pre-date a
   // transaction opened from one of its rows; every other entry point (the
   // Transactions category grid) leaves it unset and gets today, as before.
@@ -222,6 +233,9 @@ export function CategoryDetail({
   }
 
   const effectiveShowAddForm = showAddForm && !isSilentGrowth
+  useEffect(() => {
+    if (!effectiveShowAddForm) setEditingNote(false)
+  }, [effectiveShowAddForm])
 
   const [showEditModal, setShowEditModal] = useState(false)
   const [editName, setEditName] = useState(category.name)
@@ -704,7 +718,7 @@ export function CategoryDetail({
 
       {effectiveShowAddForm ? (
         <div className="catDetailForm" style={{ display: 'flex', flexDirection: 'column', padding: 0 }}>
-          <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px 0', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+          <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px 0', display: 'flex', flexDirection: 'column', justifyContent: editingNote ? 'flex-start' : 'flex-end' }}>
             {logExpenseLabel && (
               <div style={{ textAlign: 'center', marginBottom: 8, padding: '6px 10px', borderRadius: 10, background: '#eef2ff', color: '#6366f1', fontSize: 11, fontWeight: 700 }}>
                 Logging: {logExpenseLabel}
@@ -734,17 +748,33 @@ export function CategoryDetail({
                 </div>
               </div>
 
-              <div style={{ position: 'relative' }}>
-                <input value={note} onChange={e => setNote(e.target.value)} style={{ opacity: 0, position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 10 }} />
-                <div style={{ padding: '6px 4px', border: '1px solid #eef2ff', background: note ? '#ffedd5' : '#fff', borderRadius: 12, textAlign: 'center', fontSize: 11 }}>
-                  <span style={{ fontSize: 16 }}>📝</span> <br /> {note || 'Note'}
-                </div>
-              </div>
+              <button type="button" onClick={openNote} aria-label={note ? `Edit note: ${note}` : 'Add note'} style={{ minWidth: 0, padding: '6px 4px', border: editingNote ? '1px solid #f59e0b' : '1px solid #eef2ff', background: note ? '#ffedd5' : '#fff', color: 'inherit', borderRadius: 12, textAlign: 'center', fontSize: 11 }}>
+                <span style={{ fontSize: 16 }}>📝</span>
+                <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note || 'Note'}</div>
+              </button>
 
               <button type="button" style={{ padding: '6px 4px', border: '1px solid #eef2ff', background: isRecurring ? '#a5eba5' : '#fff', borderRadius: 12, textAlign: 'center', fontSize: 11 }} onClick={() => setIsRecurring(!isRecurring)}>
                 <span style={{ fontSize: 16 }}>⟳</span> <br /> Repeat
               </button>
             </div>
+
+            {editingNote && (
+              <div className="noteEditor">
+                <textarea
+                  ref={noteInputRef}
+                  rows={2}
+                  value={note}
+                  onChange={e => setNote(e.target.value.replace(/\n/g, ' '))}
+                  onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); setEditingNote(false) } }}
+                  onBlur={() => setEditingNote(false)}
+                  enterKeyHint="done"
+                  aria-label="Note"
+                  placeholder="What was this for?"
+                />
+                {/* Keep focus in the box on press, otherwise its blur removes this button before the click lands */}
+                <button type="button" className="btn primary" onMouseDown={e => e.preventDefault()} onClick={() => setEditingNote(false)}>Done</button>
+              </div>
+            )}
 
             {category.type === 'collection' && (
               <div style={{ margin: '6px 4px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -843,7 +873,7 @@ export function CategoryDetail({
             )}
           </div>
 
-          <div className="customKeypad" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
+          <div className="customKeypad" style={{ display: editingNote ? 'none' : 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
             {['+', '-', 'x', '/', '7', '8', '9', '=', '4', '5', '6', 'C', '1', '2', '3', '⌫', '.', '0', 'Save'].map((k) => (
               <button key={k} type="button" className="keypadBtn" style={{ gridColumn: k === 'Save' ? 'span 2' : 'auto', padding: '16px', fontSize: 20, fontWeight: 700, borderRadius: 12, border: '1px solid #e5e7eb', background: k === 'Save' ? '#ffd76a' : '#fff' }}
                 onClick={() => {

@@ -1,5 +1,12 @@
 export const CHANGELOG = [
     {
+        version: "4.3.15",
+        date: "2026-12-27",
+        changes: [
+            'Adding a note to a transaction now opens a full-width box where you can see what you type, instead of typing into the small Note tile. The number pad hides while you write and comes back when you tap Done. The bottom menu bar now hides while the keyboard is open, to stop it getting stuck in the middle of the screen on iPhone.',
+        ]
+    },
+    {
         version: "4.3.14",
         date: "2026-12-06",
         changes: [

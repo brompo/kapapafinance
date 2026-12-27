@@ -2670,6 +2670,29 @@ label {
   flex-direction: column;
 }
 
+.noteEditor {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.noteEditor textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #f59e0b;
+  border-radius: 12px;
+  background: #fff;
+  color: #1f2332;
+  font-family: inherit;
+  /* Below 16px, iOS zooms the page in on focus */
+  font-size: 16px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+}
+
 .catDetailActionsRow {
   display: flex;
   justify-content: flex-end;
